@@ -113,9 +113,12 @@ class OwnAccount {
   }
   // Signs in to a new folder. Nothing is kept unless that works.
   async signIn(signIn) {
-    const folder = "chatgpt-" + Date.now();
-    const home = path.join(this.directory, folder);
-    fs.mkdirSync(home, { recursive: true });
+    // A name of its own, also for two sign-ins in the same millisecond.
+    fs.mkdirSync(this.directory, { recursive: true });
+    const home = fs.mkdtempSync(
+      path.join(this.directory, "chatgpt-" + Date.now() + "-"),
+    );
+    const folder = path.basename(home);
     try {
       const who = await signIn(home);
       return { folder, who, email: (who && who.email) || "" };

@@ -57,6 +57,8 @@ test("backup accounts take over when one is used up, and give way again", async 
   await assert.rejects(own.add(as("b@example.com")), /already/);
   await assert.rejects(own.add(as("a@example.com")), /already/);
   const emails = (o) => o.all.map((x) => x.email);
+  // Each has a folder of its own, however quickly they come.
+  assert.equal(new Set(own.all.map((x) => x.folder)).size, 3);
   assert.deepEqual(emails(own), [
     "a@example.com",
     "b@example.com",
