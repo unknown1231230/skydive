@@ -1,0 +1,45 @@
+name: Mac app
+# Started by hand: Mac machines use up a private repository's free minutes ten
+# times faster than Linux ones.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release tag to attach the Mac app to (empty to only test)
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node --test
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: bash scripts/build-mac.sh
+      - name: Control real apps
+        if: ${{ !cancelled() }}
+        run: node scripts/start.js scripts/check-mac.js
+      - name: Open the finished app
+        if: ${{ !cancelled() }}
+        run: bash scripts/check-mac-app.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-check
+          path: build/check
+          retention-days: 7
+      - name: Attach to the release
+        if: success() && inputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.release }}" dist/*.dmg --clobber

@@ -1,0 +1,155 @@
+{
+  "name": "skydive",
+  "productName": "Skydive",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Unofficial voice assistant for your computer, based on Opensky",
+  "author": "Saad Kamal and Opensky contributors",
+  "main": "app/main.js",
+  "scripts": {
+    "start": "node scripts/start.js",
+    "test": "node --test",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder",
+    "check": "prettier --check app scripts test package.json && node --test",
+    "audit:deps": "node scripts/check-dependencies.js && npm audit --include=dev --include=optional --include=peer --audit-level=moderate && npm audit signatures",
+    "test:chatgpt": "node scripts/start.js scripts/check-chatgpt.js",
+    "test:gnome": "node scripts/start.js scripts/check-gnome.js",
+    "test:gemini": "node scripts/check-gemini.js",
+    "test:local": "node scripts/start.js scripts/check-local.js",
+    "test:scroll": "node scripts/start.js scripts/check-scroll.js",
+    "verify:mac": "bash scripts/verify-mac.sh",
+    "parts": "node scripts/parts.js",
+    "dist:win": "node scripts/parts.js win32 && electron-builder --win nsis --x64 --publish never",
+    "dist:mac": "bash scripts/build-mac.sh"
+  },
+  "build": {
+    "appId": "app.skydive.unofficial",
+    "files": [
+      "app/**",
+      "assets/**",
+      "!node_modules/@tesseract.js-data/eng/4.0.0/**"
+    ],
+    "npmRebuild": false,
+    "publish": null,
+    "mac": {
+      "target": [
+        "zip",
+        "dmg"
+      ],
+      "hardenedRuntime": false,
+      "entitlements": "packaging/entitlements.mac.plist",
+      "entitlementsInherit": "packaging/entitlements.mac.plist",
+      "signIgnore": [
+        "\\.(pak|bin|dat|car|asar|icns)$"
+      ],
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Skydive listens while voice control is on.",
+        "NSAppleEventsUsageDescription": "Skydive arranges desktop icons and controls Spotify and Music when you ask.",
+        "NSScreenCaptureUsageDescription": "Skydive looks at the screen to do what you ask.",
+        "LSMinimumSystemVersion": "12.0"
+      },
+      "files": [
+        "app/**",
+        "assets/**",
+        "!node_modules/@tesseract.js-data/eng/4.0.0/**",
+        "!node_modules/@koromix/koffi-win32-*/**",
+        "!node_modules/@koromix/koffi-linux-*/**"
+      ],
+      "extraResources": [
+        {
+          "from": "build/parts-darwin",
+          "to": "parts"
+        }
+      ],
+      "identity": "-",
+      "gatekeeperAssess": false
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "files": [
+        "app/**",
+        "assets/**",
+        "!node_modules/@tesseract.js-data/eng/4.0.0/**",
+        "!node_modules/@koromix/koffi-darwin-*/**",
+        "!node_modules/@koromix/koffi-linux-*/**"
+      ],
+      "extraResources": [
+        {
+          "from": "build/parts-win32",
+          "to": "parts"
+        }
+      ],
+      "signAndEditExecutable": true
+    },
+    "icon": "assets/skydive-icon.png",
+    "afterPack": "./scripts/verify-package.js",
+    "linux": {
+      "asarUnpack": [
+        "app/gnome-portal.py"
+      ],
+      "target": [
+        "AppImage",
+        "tar.gz"
+      ],
+      "category": "Utility",
+      "executableName": "opensky",
+      "files": [
+        "app/**",
+        "assets/**",
+        "!node_modules/@tesseract.js-data/eng/4.0.0/**",
+        "!node_modules/koffi/**",
+        "!node_modules/@koromix/**"
+      ],
+      "extraResources": [
+        "packaging/omarchy/opensky.lua",
+        "assets/icon.png"
+      ]
+    },
+    "artifactName": "Skydive-${version}-${os}-${arch}.${ext}",
+    "extraResources": [
+      "LICENSE",
+      "THIRD-PARTY-NOTICES.md"
+    ],
+    "compression": "normal",
+    "toolsets": {
+      "nsis": "0.0.0"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "packElevateHelper": false,
+      "artifactName": "Skydive-Setup-${version}.exe",
+      "shortcutName": "Skydive",
+      "uninstallDisplayName": "Skydive (unofficial)"
+    },
+    "copyright": "MIT License. Copyright (c) 2026 Saad Kamal and Opensky contributors"
+  },
+  "devDependencies": {
+    "@electron/asar": "4.3.4",
+    "@resvg/resvg-js": "^2.6.2",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "marked": "18.4.1",
+    "prettier": "^3.10.3"
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "electron-updater": "6.8.11",
+    "koffi": "^3.5.0",
+    "tesseract-wasm": "0.11.0",
+    "ws": "^8.23.2"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "overrides": {
+    "@electron/asar": "$@electron/asar",
+    "tar": "8.1.8",
+    "minimatch@>=7": "11.0.13",
+    "semver@7": "7.8.6"
+  }
+}

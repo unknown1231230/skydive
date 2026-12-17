@@ -1,0 +1,73 @@
+<p align="center"><img src="assets/skydive.png" width="120" alt="Skydive logo"></p>
+
+# Skydive (unofficial)
+
+Control your computer by talking to it. Say "open YouTube in a new tab", "play Imagine on Spotify", "clean up my desktop" or "count my deaths in this game", and it does it.
+
+**This is a fan project. It is not made by, connected to or supported by OpenAI.** It is a modified version of [Opensky](https://github.com/saadkamal/opensky) by Saad Kamal and contributors (MIT licence).
+
+## Install
+
+You need your own ChatGPT account. A paid plan gives you more use before you hit its limits.
+
+### Windows 10 or 11
+
+1. Download **Skydive-Setup-1.0.0.exe** from [Releases](../../releases/latest) and open it.
+2. Windows will probably say "Windows protected your PC", because the app isn't signed by a registered company. Click **More info**, then **Run anyway**.
+3. Skydive opens as a small bar. The first time, your browser also opens ChatGPT's own sign-in page. Sign in there. Skydive never sees your password.
+4. Press the blue microphone and say something.
+
+### Mac with Apple silicon
+
+**The Mac version is new.** It passed automatic checks on a Mac with macOS 15: it opens, understands speech, clicks, types, moves and resizes windows, arranges desktop icons and opens websites. Nobody has used it signed in to ChatGPT on a Mac yet, and Spotify, counting and pictures that follow your hand are untested there. It does not run on older Intel Macs.
+
+1. Download the **.dmg** from [Releases](../../releases/latest), open it and drag Skydive to Applications.
+2. Open Skydive. macOS will block it the first time, because it isn't signed by a registered developer. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. If it says Skydive is damaged instead, open Terminal, run `xattr -cr /Applications/Skydive.app` and open it again.
+3. Allow **Accessibility** (to click and type), **Screen Recording** (to see the screen) and **Microphone** when asked. It also asks to control **Finder** (for desktop icons) and **Spotify**. Then quit and reopen Skydive.
+4. Sign in to ChatGPT on the page that opens in your browser, then press the microphone.
+
+## What it can do
+
+| Say | What happens |
+| --- | --- |
+| "Put Chrome in front", "minimize everything but Chrome" | Switches and arranges windows |
+| "Put Chrome on the left and Spotify on the right" | Moves and resizes them |
+| "Drag this file into that folder" | Drags things with the mouse |
+| "Clean up my desktop", "put it back" | Groups your icons neatly, and can undo it |
+| "Play Imagine by John Lennon", "play my road trip playlist", "pause" | Controls Spotify |
+| "Letter B", "next unanswered question" | Answers and moves through practice quizzes with lettered choices and a "Question 12 of 50" button |
+| "Whenever I say next, do ..." | Follows your rule until you close Skydive |
+| "Put an apple in my hand" (with the camera open) | Puts a picture on screen that follows your hand |
+| "Count my deaths", "tell me when the download is done" | Keeps watching. Counts are estimates and can miss some |
+| "What does this error mean?" | Answers from what is on screen |
+| "Stop" | Stops right away |
+
+## Before you use it
+
+- **It acts without asking.** It clicks and types as you, straight away. It won't press buttons like Send, Delete, Buy or Submit unless you asked for that or said yes, but it can still get things wrong, for example when a button has an unusual name or Enter sends a message. You can turn on approvals in Settings.
+- **What leaves your computer.** When you ask for something, a screenshot and a list of what is on screen go to ChatGPT through your account, along with the song that is playing and your Spotify playlist names when you talk about music. While it counts or watches something, it sends pictures every few seconds. Close anything private first. Picture requests search [Openverse](https://openverse.org).
+- **What stays.** Your voice is turned into text on your own computer. Recordings are not saved or sent.
+- It uses your ChatGPT plan's limits.
+
+## If something is wrong
+
+- **It doesn't hear you:** choose the right microphone in Settings.
+- **It says speech isn't ready:** wait a few seconds after opening it and press the microphone again.
+- **The sign-in page didn't finish:** press the microphone again.
+- **Remove it:** Windows Settings → Apps → Skydive (unofficial). On a Mac, drag it to the Trash.
+
+## Build it yourself
+
+Needs Node.js 24.
+
+```
+npm ci
+npm test
+npm run dist:win
+```
+
+On a Mac, with Xcode's command line tools and CMake, use `npm run dist:mac`. On Windows keep the folder's path short. The build downloads Codex CLI, whisper.cpp and the Whisper speech model, and checks each download's fingerprint.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). What is inside the installer is listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
