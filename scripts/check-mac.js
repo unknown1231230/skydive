@@ -10,6 +10,7 @@ const { setTimeout: wait } = require("node:timers/promises");
 const { Desk } = require("../app/desk");
 const { createHands } = require("../app/hands");
 const driver = require("../app/native");
+const { run } = require("../app/shell");
 
 const out = path.join(__dirname, "..", "build", "check");
 const script = (text) =>
@@ -227,6 +228,20 @@ app.whenReady().then(async () => {
     }
     must(/protocol/i.test(w?.title), "clicking it led to: " + w?.title);
     return w.app + ", " + state.items.length + " controls";
+  });
+  await check("close an app", async () => {
+    const said = await hands.close({ text: "calculator" }, desk, alive);
+    const state = await desk.list();
+    must(
+      !state?.windows.some((i) => /calculator/i.test(i.app)),
+      "Calculator is still there",
+    );
+    return said;
+  });
+  await check("run a command", async () => {
+    const said = await run("ps -A | wc -l", "how many programs are running");
+    must(/\d/.test(said), said);
+    return said.replace(/\s+/g, " ").slice(-12);
   });
   await check("volume keys", async () => {
     const volume = () =>

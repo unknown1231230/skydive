@@ -47,9 +47,11 @@ function command() {
 }
 
 class Server {
-  constructor(extra = []) {
+  // home is the folder of another sign-in, see own-account.js.
+  constructor(extra = [], home = "") {
     const [program, args] = command();
     const env = { ...process.env };
+    if (home) env.CODEX_HOME = home;
     takeProviderEnvironment(env);
     this.child = spawn(
       program,
@@ -102,8 +104,8 @@ class Server {
           });
           return;
         }
-        if (msg.method === "account/login/completed")
-          return this.signedIn?.(msg.params ?? {});
+        if (msg.method === "account/login/completed" && this.signedIn)
+          return this.signedIn(msg.params ?? {});
         this.onEvent?.(msg);
       } else this.pending.get(msg.id)?.(msg);
     });

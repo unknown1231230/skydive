@@ -54,7 +54,7 @@ const within = (p, b) =>
   p.x >= b.x && p.y >= b.y && p.x < b.x + b.w && p.y < b.y + b.h;
 
 // Turn the raw desktop reading into numbered rows in screenshot pixels.
-function describe(desk, image, bounds, limit = 220) {
+function describe(desk, image, bounds) {
   const items = [];
   const display = {
     x: bounds.x,
@@ -63,9 +63,16 @@ function describe(desk, image, bounds, limit = 220) {
     h: bounds.height,
   };
   const front = desk?.windows.findIndex((w) => w.front) ?? -1;
-  const rows = [...(desk?.items || [])].sort(
-    (a, b) => (b[6] === front) - (a[6] === front),
-  );
+  // An open menu is what matters most, and apps list it last.
+  const order = ([role, , , , , , win]) =>
+    desk.windows[win]?.menu
+      ? 3
+      : win !== front
+        ? 0
+        : role === "menuitem"
+          ? 2
+          : 1;
+  const rows = [...(desk?.items || [])].sort((a, b) => order(b) - order(a));
   for (const [role, name, x, y, w, h, win, focus] of rows) {
     const c = middle({ x, y, w, h });
     if (!within(c, display)) continue;
@@ -80,8 +87,7 @@ function describe(desk, image, bounds, limit = 220) {
     });
     if (same) {
       if (rank[role] < rank[same.role]) same.role = role;
-    } else if (items.length < limit)
-      items.push({ role, name, x, y, w, h, win, focus });
+    } else items.push({ role, name, x, y, w, h, win, focus });
   }
   items.forEach((i, n) => (i.id = n + 1));
   const lines = [`Screenshot: ${image.w}x${image.h} pixels.`];
@@ -89,13 +95,15 @@ function describe(desk, image, bounds, limit = 220) {
     lines.push("No control list this time. Use x and y.");
     return { items, text: lines.join("\n") };
   }
-  const windows = desk.windows.map((w) => {
-    const x = (v) => Math.round(((v - bounds.x) * image.w) / bounds.width);
-    const y = (v) => Math.round(((v - bounds.y) * image.h) / bounds.height);
-    const [l, t, r, b] = w.box || [];
-    const at = w.min || !w.box ? "" : ` at ${x(l)},${y(t)}-${x(r)},${y(b)}`;
-    return `${w.app} ${JSON.stringify(w.title)}${w.front ? " (front)" : ""}${w.min ? " (minimized)" : at}`;
-  });
+  const windows = desk.windows
+    .filter((w) => !w.menu)
+    .map((w) => {
+      const x = (v) => Math.round(((v - bounds.x) * image.w) / bounds.width);
+      const y = (v) => Math.round(((v - bounds.y) * image.h) / bounds.height);
+      const [l, t, r, b] = w.box || [];
+      const at = w.min || !w.box ? "" : ` at ${x(l)},${y(t)}-${x(r)},${y(b)}`;
+      return `${w.app} ${JSON.stringify(w.title)}${w.front ? " (front)" : ""}${w.min ? " (minimized)" : at}`;
+    });
   lines.push("Windows, front to back: " + windows.join("; "));
   let win;
   for (const i of items) {
@@ -103,7 +111,7 @@ function describe(desk, image, bounds, limit = 220) {
       lines.push(
         (win = i.win) < 0
           ? "Icons on the desktop:"
-          : `Controls in ${desk.windows[win].app}:`,
+          : `${desk.windows[win].menu ? "Open menu" : "Controls"} in ${desk.windows[win].app}:`,
       );
     const p = target(i, items);
     const x = Math.round(((p.x - bounds.x) * image.w) / bounds.width);
@@ -181,6 +189,11 @@ const final = [
     /\b(?:delete|discard|erase|remove|trash|bin|clear|empty|get rid|throw)\b/,
   ],
   [
+    "throw away what isn't saved",
+    /^(?:don['’]?t save|discard(?: changes)?|close without saving)\b/i,
+    /\b(?:sav(?:e|ing)|discard|throw|nope?|anyway)\b/,
+  ],
+  [
     "buy",
     /^(?:buy|purchase|pay|place (?:your )?order|complete (?:purchase|order)|check ?out|confirm (?:purchase|order|payment))\b/i,
     /\b(?:buy|purchase|order|pay|check ?out)\b/,
@@ -210,6 +223,57 @@ const gaveUp = (text) =>
     /\b(?:couldn['’]?t|could not|can['’]?t|cannot|unable to|wasn['’]?t able|didn['’]?t (?:work|change|open|visibly|select|move))\b/i.test(
       text,
     ));
+// It acted, and then said that something is missing, wrong or still to come.
+const incomplete = (text) =>
+  !text.includes("?") &&
+  (gaveUp(text) ||
+    /n['’]t\b|\b(?:not|yet|unable|failed|wrong|instead|still (?:need|have|has|missing|to)|next i|i['’]ll|i will|i['’]m (?:going|about)|let me|trying)\b/i.test(
+      text,
+    ));
+// "I don't see it" before it searched or scrolled.
+const unseen = (text) =>
+  /\b(?:(?:do|did|could|can)(?:n['’]?t| not)|cannot|not|no)\b.{0,24}\b(?:see|find|found|confirm|tell (?:if|whether|which)|visible|listed|in the list|on screen|by that name|with that name|called)\b/i.test(
+    text,
+  );
+// "Sent hi to Sam", but not "Leo replied that...", and only if asked to send.
+const saysSent = (text, said) =>
+  /^(?:(?:done|ok|okay)[.,!:]? )?(?:i(?:['’]ve| have)? )?(?:sent|messaged|replied|texted)\b|\b(?:message|reply|it) (?:was |is |has been )?sent\b/i.test(
+    text,
+  ) &&
+  !text.includes("?") &&
+  /\b(?:send|text|message|dm|reply|respond|answer|tell|ask|say|write)\b/i.test(
+    said,
+  );
+const question =
+  /\?\s*$|^(?:is|are|was|were|do|does|did|am|has|have|what|whats|who|where|when|why|how|which|should|any)\b/i;
+const nothing =
+  /^(?:$|nothing|none|no\b|done|all done|complete|n\/?a\b|empty|[-–—.]+$)/i;
+const sends = (s) =>
+  (s.do === "type" && s.enter) ||
+  (s.do === "press" && /enter|return/i.test(s.text || "")) ||
+  (/click$/.test(s.do) &&
+    /\b(?:send|reply|post)\b/i.test(s.on || s.name || ""));
+const asks =
+  /^(?:yes|no|ok|okay|cancel|confirm|not now|discard|don['’]t save|save|leave|stay|continue|keep|close (?:all|tabs?|anyway|window))$/i;
+// These check for themselves that they worked. A click or a key doesn't.
+const sure = new Set([
+  "play",
+  "queue",
+  "media",
+  "open",
+  "close",
+  "go",
+  "window",
+  "arrange",
+  "point",
+  "show",
+  "hide",
+  "watch",
+  "remember",
+  "next_unanswered",
+]);
+const { run } = require("./shell");
+const { matchWindow } = require("./hands");
 class Stopped extends Error {}
 const mac = process.platform === "darwin";
 const mediaKey = /^(?:playpause|nexttrack|prevtrack|volume(?:up|down|mute))$/;
@@ -278,6 +342,8 @@ const progress = {
   click: "Clicking…",
   type: "Typing…",
   open: "Opening…",
+  close: "Closing…",
+  run: "Running a command…",
   go: "Opening…",
   scroll: "Scrolling…",
   show: "Drawing…",
@@ -291,7 +357,7 @@ class Pilot {
   constructor(
     _,
     callbacks,
-    { Transport = Server, desk = new Desk(), effort = "medium" } = {},
+    { Transport = Server, desk = new Desk(), effort } = {},
   ) {
     Object.assign(this, callbacks);
     this.desk = desk;
@@ -356,11 +422,16 @@ class Pilot {
     const { data } = await this.server.request("model/list");
     const models = require("./providers").codexModels(data);
     const model = this.model
-      ? models.find((m) => m.id === this.model) || models[0]
+      ? models.find((m) => m.id === this.model) ||
+        models.find((m) => /luna/.test(m.id)) ||
+        models[0]
       : models[0];
     if (!model)
       throw Error("Select an available ChatGPT vision model in Settings.");
     this.modelId = model.id;
+    // Luna needs more thought to get things right. The others are right with
+    // little, and quicker.
+    this.effort ||= /luna/.test(model.id) ? "medium" : "low";
     this.selected?.(model.id);
     this.threadId = await this.thread();
   }
@@ -546,7 +617,11 @@ class Pilot {
       }
       turn.id = started.id;
       this.open = started.id;
-      trace("turn-sent", { ms: turn.ms(), controls: view.items.length });
+      trace("turn-sent", {
+        ms: turn.ms(),
+        controls: view.items.length,
+        size: view.text.length,
+      });
     } catch (e) {
       this.failTurn(e, turn);
     }
@@ -856,7 +931,7 @@ class Pilot {
       if (named) return target(old, items);
       throw Error("The controls can't be read right now.");
     }
-    const now = describe(desk, image, bounds, 900).items;
+    const now = describe(desk, image, bounds).items;
     // A menu that opened after the list was made changes what is where. The
     // model was guessing at it, so show it before anything else is clicked.
     if (!named) {
@@ -874,7 +949,7 @@ class Pilot {
     }
     if (this.followup && !called && /click$/.test(step.do)) {
       const had = new Set(
-        describe(this.view.desk, image, bounds, 900).items.map((i) => i.name),
+        describe(this.view.desk, image, bounds).items.map((i) => i.name),
       );
       if (now.filter((i) => !had.has(i.name)).length >= 3)
         throw Error(
@@ -889,12 +964,72 @@ class Pilot {
       throw Error(`${JSON.stringify(old.name)} is no longer on screen.`);
     return target(best, now);
   }
+  // "Save changes?" means it hasn't happened yet.
+  asking(was, now) {
+    const had = new Set((was?.items || []).map((i) => i.name));
+    const popped = now.items.filter(
+      (i) => i.role !== "menuitem" && asks.test(i.name) && !had.has(i.name),
+    );
+    // One new Save button is just a button. A question has two answers.
+    return popped.length > 1
+      ? `A question popped up, with ${popped
+          .slice(0, 5)
+          .map((i) => JSON.stringify(i.name))
+          .join(
+            " and ",
+          )}. What they asked for has not happened until that is answered.`
+      : "";
+  }
+  // "Closed Chrome" while its window is still there.
+  async stillOpen(text) {
+    const m =
+      /\b(?:closed|quit|exited|ended)\s+(?:the |your )?([\p{L}\p{N} .+-]+?)(?= (?:completely|fully|and|without|window|app)\b|[,;!]|\.(?:\s|$)|$)/iu.exec(
+        text,
+      ) ||
+      /^(?:the |your )?([\p{L}\p{N} .+-]+?) (?:is|was|has been) (?:now |completely |fully )*(?:closed|ended)\b/iu.exec(
+        text,
+      );
+    if (!m || text.includes("?")) return "";
+    const state = await this.desk.list();
+    const w = state && matchWindow(m[1], state.windows);
+    return w ? `${w.app} is still open: ${JSON.stringify(w.title)}` : "";
+  }
+  // What the steps did, in names, so it doesn't have to guess from a picture.
+  changes(was, now) {
+    if (!was?.desk || !now?.desk) return "";
+    const names = (v) => new Set(v.items.map((i) => i.name).filter(Boolean));
+    const [a, b] = [names(was), names(now)];
+    const fresh = [...b].filter((n) => !a.has(n));
+    const gone = [...a].filter((n) => !b.has(n));
+    if (!fresh.length && !gone.length)
+      return "No control appeared or went away.";
+    const some = (l) =>
+      l
+        .slice(0, 14)
+        .map((n) => JSON.stringify(n))
+        .join(", ") + (l.length > 14 ? ` and ${l.length - 14} more` : "");
+    return [
+      fresh.length && "New on screen: " + some(fresh) + ".",
+      gone.length && "Gone: " + some(gone) + ".",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+  // Steps that can't be called finished without looking.
+  unsure(steps) {
+    if (steps.at(-1).do === "right_click")
+      return "That only opened a menu. Pick from it.";
+    if (steps.some((s) => s.do === "run"))
+      return "Read what the command printed, and tell them the answer or check that it worked.";
+    if (steps.some((s) => !sure.has(s.do)))
+      return "Not finished yet: look at the screen now. Did that really do what they asked? If not, go on. If it did, say so.";
+  }
   // The smallest control under a point.
   under({ x, y }) {
     const { desk, image, bounds } = this.view || {};
     if (!desk) return "";
     return (
-      describe(desk, image, bounds, 900)
+      describe(desk, image, bounds)
         .items.filter((i) => within({ x, y }, i))
         .sort((a, b) => a.w * a.h - b.w * b.h)[0]?.name || ""
     );
@@ -1015,11 +1150,23 @@ class Pilot {
       }
       case "open":
         return hands.open(text, this.desk, alive, step.exact);
+      case "close":
+        if (!text) throw Error("close needs the name of an app.");
+        return hands.close({ ...step, text }, this.desk, alive);
+      case "run": {
+        if (!text) throw Error("run needs a command.");
+        const result = await run(text, this.turn?.text);
+        alive();
+        return result;
+      }
       case "go":
         return hands.go(text, this.desk, alive);
       case "play":
         if (!text && !step.liked) throw Error("play needs a song.");
         return hands.play({ ...step, text }, this.desk, alive);
+      case "queue":
+        if (!text) throw Error("queue needs a song.");
+        return hands.queue({ ...step, text }, this.desk, alive);
       case "media": {
         const action = text
           .trim()
@@ -1251,18 +1398,53 @@ class Pilot {
         finished,
         ms: turn.ms(),
       });
-      if (++turn.rounds > 15)
+      if (++turn.rounds > 30)
         throw Error("That took too many steps. Try a smaller request.");
       turn.acting = true;
       try {
         const before = this.playing && this.heard.at(-1);
+        const was = this.view;
+        turn.left = String(p.arguments.left || "").trim();
         const { ok, notes } = await this.perform(steps, turn);
         trace("acted", { ok, notes, ms: turn.ms() });
         turn.missed = notes.some((n) => / failed: /.test(n));
-        // "Started your playlist" has to be true.
-        let heard = ok;
         if (
           ok &&
+          steps.some((s) =>
+            sends({ ...s, name: was?.items.find((i) => i.id === s.id)?.name }),
+          )
+        )
+          turn.sent = true;
+        // "Started your playlist" has to be true.
+        let heard = ok;
+        const unsure = ok && finished && this.unsure(steps);
+        if (unsure) {
+          heard = false;
+          notes.push(unsure);
+        }
+        const open =
+          heard && finished && (await this.stillOpen(String(finished)));
+        if (open) {
+          heard = false;
+          notes.push(`That isn't true yet: ${open}.`);
+        }
+        if (
+          ok &&
+          finished &&
+          !turn.sent &&
+          saysSent(String(finished), turn.text)
+        ) {
+          heard = false;
+          notes.push(
+            "Nothing was sent: no Enter and no Send button yet. Do that first.",
+          );
+        }
+        if (ok && finished && !nothing.test(turn.left)) {
+          heard = false;
+          notes.push(`You said this is still left: ${turn.left}. Do it now.`);
+        }
+        if (
+          heard &&
           finished &&
           !steps.some((s) => s.do === "play") &&
           steps.some((s) => /click$|press|media/.test(s.do))
@@ -1298,6 +1480,12 @@ class Pilot {
         }
         this.status("Checking…");
         const view = await this.look(turn.alive);
+        const asking = this.asking(was, view);
+        if (asking) notes.push(asking);
+        const news = this.changes(was, view);
+        if (news) notes.push(news);
+        if (!nothing.test(turn.left))
+          notes.push("Still left, as you said: " + turn.left);
         reply(true, say([...notes, "The screen now:", view.text].join("\n")), {
           type: "inputImage",
           imageUrl: view.url,
@@ -1318,21 +1506,42 @@ class Pilot {
       // Its last step failed, yet it says all is well.
       const untrue =
         turn.missed && !/\?|\b(?:not|no|fail\w*|unable)\b|n['’]t\b/i.test(text);
+      const open = turn.rounds ? await this.stillOpen(text) : "";
+      if (this.turn !== turn) return;
+      const lie =
+        open ||
+        (saysSent(text, turn.text) && !turn.sent && turn.rounds
+          ? "nothing was typed and sent"
+          : "");
+      const left =
+        turn.rounds && !text.includes("?") && !nothing.test(turn.left || "");
+      const early =
+        (unseen(text) && !question.test(turn.text)) ||
+        (turn.rounds ? incomplete(text) : gaveUp(text));
+      // Sent back without doing anything since means there is nothing more.
+      const stuck = turn.pushes && turn.pushedAt === turn.rounds;
       if (
-        turn.rounds &&
-        turn.rounds < 10 &&
-        !turn.pushed &&
-        (untrue || gaveUp(text))
+        turn.rounds < 26 &&
+        (turn.pushes || 0) < 5 &&
+        !stuck &&
+        (untrue || lie || left || early)
       ) {
-        turn.pushed = true;
-        trace("pushed", { reply: text, ms: turn.ms() });
+        turn.pushes = (turn.pushes || 0) + 1;
+        turn.pushedAt = turn.rounds;
+        trace("pushed", {
+          reply: text,
+          left: turn.left,
+          why: lie ? lie : left ? "left" : "early",
+          ms: turn.ms(),
+        });
+        if (lie) return this.push(turn, `${text} (That is false: ${lie}.)`);
         return this.push(turn, text);
       }
       this.end(turn, /^ignored\.?$/i.test(text) ? "Listening…" : text);
     }
   }
-  // It stopped halfway or told the user to click something. Once per request,
-  // send it back to finish.
+  // It stopped halfway or told the user to click something. Send it back to
+  // finish, and let it think harder than the first time.
   async push(turn, text) {
     turn.id = turn.reply = null;
     const view = await this.look(turn.alive);
@@ -1340,12 +1549,12 @@ class Pilot {
     this.turns++;
     const { turn: started } = await this.server.request("turn/start", {
       threadId: this.threadId,
-      effort: this.effort,
+      effort: { low: "medium", medium: "high" }[this.effort] || this.effort,
       input: [
         { type: "image", url: view.url },
         {
           type: "text",
-          text: `${view.text}\nYou stopped with: ${JSON.stringify(text)}. The user asked: ${JSON.stringify(turn.text)}. You have the mouse, so never leave a click to them. Look at the screen as it is now and finish only what is still missing. Don't repeat what is done. If it truly can't be done, say why in one short sentence.`,
+          text: `${view.text}\nYou stopped with: ${JSON.stringify(text)}. The user asked: ${JSON.stringify(turn.text)}. You have the mouse, so never leave a click to them. ${turn.left ? `You said this was still left: ${turn.left}. ` : ""}That ended the request too early. Work out why it isn't done, then go on with the desktop tool in a different way than before: the app's search box or ctrl+k, a right-click menu, scrolling, going back, dragging, or redoing it in the right order. Don't repeat what is done. If everything they asked for really is done already, reply with what was done and nothing else. Only if no way is left, say why in one short sentence.`,
           text_elements: [],
         },
       ],
@@ -1365,9 +1574,25 @@ class Pilot {
         const result = await this.step(step, turn.alive);
         if (typeof result === "string")
           notes.push(`${label} worked: ${result}.`);
+        else if (result !== false && step.do !== "wait")
+          notes.push(`${label} was done.`);
         if (result === false) {
           notes.push(label + ": nothing visibly changed.");
           ok = false;
+        }
+        // "Are you sure?" has to be answered before anything else.
+        if (/click$/.test(step.do) && n + 1 < steps.length) {
+          const had = new Set((this.view?.items || []).map((i) => i.name));
+          const popped = (await this.desk.list())?.items.filter(
+            (i) => i[0] !== "menuitem" && asks.test(i[1]) && !had.has(i[1]),
+          );
+          turn.alive();
+          if (popped?.length > 1) {
+            notes.push(
+              `It is asking something, with ${popped.map((i) => JSON.stringify(i[1])).join(" and ")}. Answer that. Later steps were not run.`,
+            );
+            return { ok: false, notes };
+          }
         }
       } catch (e) {
         if (e instanceof Stopped || e.takeover) throw e;
@@ -1430,4 +1655,13 @@ class Pilot {
     this.error(message);
   }
 }
-module.exports = { Pilot, gaveUp, describe, target, flags, repair, address };
+module.exports = {
+  Pilot,
+  gaveUp,
+  incomplete,
+  describe,
+  target,
+  flags,
+  repair,
+  address,
+};

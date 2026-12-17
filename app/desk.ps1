@@ -81,10 +81,11 @@ public static class Desk {
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out Box v, int n);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box b);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int c, uint f);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
   struct Box { public int l, t, r, b; }
-  class Win { public IntPtr h; public int pid; public string title, app; public Box box; public bool min; }
+  class Win { public IntPtr h; public int pid; public string title, app; public Box box; public bool min, menu; }
   class Row { public string role, name; public Rect r; public int win; public bool focus; }
   public static string Q(string s) { var b = new StringBuilder("\""); foreach (char c in s ?? "") { if (c == '"' || c == '\\') b.Append('\\').Append(c); else if (c < 32 || c == '\u2028' || c == '\u2029') b.Append(' '); else b.Append(c); } return b.Append('"').ToString(); }
   static string N(double d) { return Math.Round(d).ToString(CultureInfo.InvariantCulture); }
@@ -105,6 +106,33 @@ public static class Desk {
     }, IntPtr.Zero);
     return list;
   }
+  // Pop-ups of the front app. They have no title, so Windows() leaves them out.
+  static List<Win> Popups(int self, IntPtr front) {
+    var list = new List<Win>(); int owner; GetWindowThreadProcessId(front, out owner); if (owner == 0 || owner == self) return list;
+    EnumWindows((h, l) => {
+      int pid; if (h == front || !IsWindowVisible(h)) return true; GetWindowThreadProcessId(h, out pid); if (pid != owner) return true;
+      int cloak; if (DwmGetWindowAttribute(h, 14, out cloak, 4) == 0 && cloak != 0) return true;
+      var t = new StringBuilder(200); GetWindowText(h, t, 200); if (t.Length > 0 && (GetWindowLong(h, -20) & 0x80) == 0) return true;
+      var c = new StringBuilder(80); GetClassName(h, c, 80); var k = c.ToString(); if (k == "Progman" || k == "WorkerW" || k.StartsWith("Shell_")) return true;
+      var w = new Win { h = h, pid = pid, title = "", menu = true }; if (DwmGetWindowAttribute(h, 9, out w.box, 16) != 0) GetWindowRect(h, out w.box);
+      if (w.box.r - w.box.l < 40 || w.box.b - w.box.t < 20) return true;
+      try { using (var p = Process.GetProcessById(pid)) w.app = p.ProcessName; } catch { w.app = ""; }
+      list.Add(w); return list.Count < 8;
+    }, IntPtr.Zero);
+    return list;
+  }
+  static void Read(List<Win> wins, int i, List<Row> rows) {
+    var w = wins[i]; AutomationElementCollection all; using (cache.Activate()) all = AutomationElement.FromHandle(w.h).FindAll(TreeScope.Descendants, want);
+    foreach (AutomationElement e in all) {
+      var c = e.Cached; var r = c.BoundingRectangle; string role = Role(c.ControlType); if (role == null || r.IsEmpty || r.Width < 4 || r.Height < 4) continue;
+      string name = (c.Name ?? "").Trim(); if (name.Length == 0 && role != "textbox" && role != "combobox") continue;
+      if (c.IsPassword) { role = "password"; name = ""; }
+      double x = r.X + r.Width / 2, y = r.Y + r.Height / 2; if (!In(w.box, x, y)) continue;
+      bool hidden = false; for (int k = 0; k < i && !hidden; k++) hidden = !wins[k].min && In(wins[k].box, x, y); if (hidden) continue;
+      rows.Add(new Row { role = role, name = name.Length > 90 ? name.Substring(0, 90) : name, r = r, win = i, focus = c.HasKeyboardFocus });
+      if (rows.Count >= 5000) break;
+    }
+  }
   static string Role(ControlType t) {
     if (t == ControlType.Button || t == ControlType.SplitButton) return "button"; if (t == ControlType.Hyperlink) return "link"; if (t == ControlType.CheckBox) return "checkbox";
     if (t == ControlType.TabItem) return "tab"; if (t == ControlType.RadioButton) return "radio"; if (t == ControlType.MenuItem) return "menuitem"; if (t == ControlType.ListItem || t == ControlType.DataItem || t == ControlType.TreeItem) return "item";
@@ -122,22 +150,19 @@ public static class Desk {
   public static string List(int self, int max) {
     SetThreadDpiAwarenessContext(new IntPtr(-4)); if (cache == null) Init();
     var clock = Stopwatch.StartNew(); var wins = Windows(self); var front = GetForegroundWindow(); var rows = new List<Row>(); int used = 0; string error = "";
-    for (int i = 0; i < wins.Count && used < 3 && clock.ElapsedMilliseconds < 700; i++) {
+    var menus = new List<Win>();
+    foreach (var m in Popups(self, front)) {
+      menus.Add(m); var found = new List<Row>(); try { Read(menus, menus.Count - 1, found); } catch { }
+      if (found.Exists(r => r.role == "menuitem")) rows.AddRange(found); else menus.RemoveAt(menus.Count - 1);
+    }
+    wins.InsertRange(0, menus);
+    for (int i = menus.Count; i < wins.Count && used < 3 && clock.ElapsedMilliseconds < 700; i++) {
       var w = wins[i]; if (w.min) continue;
       // Skip windows that are almost entirely covered.
       int seen = 0; for (int a = 1; a < 10; a++) for (int c = 1; c < 10; c++) { double px = w.box.l + (w.box.r - w.box.l) * a / 10.0, py = w.box.t + (w.box.b - w.box.t) * c / 10.0; bool cover = false; for (int k = 0; k < i && !cover; k++) cover = !wins[k].min && In(wins[k].box, px, py); if (!cover) seen++; }
       if (seen < 8) continue; used++;
       try {
-        AutomationElementCollection all; using (cache.Activate()) all = AutomationElement.FromHandle(w.h).FindAll(TreeScope.Descendants, want);
-        foreach (AutomationElement e in all) {
-          var c = e.Cached; var r = c.BoundingRectangle; string role = Role(c.ControlType); if (role == null || r.IsEmpty || r.Width < 4 || r.Height < 4) continue;
-          string name = (c.Name ?? "").Trim(); if (name.Length == 0 && role != "textbox" && role != "combobox") continue;
-          if (c.IsPassword) { role = "password"; name = ""; }
-          double x = r.X + r.Width / 2, y = r.Y + r.Height / 2; if (!In(w.box, x, y)) continue;
-          bool hidden = false; for (int k = 0; k < i && !hidden; k++) hidden = !wins[k].min && In(wins[k].box, x, y); if (hidden) continue;
-          rows.Add(new Row { role = role, name = name.Length > 90 ? name.Substring(0, 90) : name, r = r, win = i, focus = c.HasKeyboardFocus });
-          if (rows.Count >= 900) break;
-        }
+        Read(wins, i, rows);
       } catch (Exception e) { error = e.GetType().Name + " " + e.Message; }
     }
     // Desktop icons that no window covers.
@@ -146,7 +171,7 @@ public static class Desk {
       if (open > 3) { int[] info; foreach (var i in Icons.Read(out info)) { double x = i.Value[0] + info[2] / 2.0, y = i.Value[1] + info[2] / 2.0; bool cover = false; foreach (var w in wins) cover = cover || (!w.min && In(w.box, x, y)); if (!cover) rows.Add(new Row { role = "icon", name = i.Key, r = new Rect(i.Value[0], i.Value[1], info[2], info[2]), win = -1 }); } }
     } catch (Exception e) { error = "icons " + e.Message; }
     var b = new StringBuilder("{\"ms\":" + clock.ElapsedMilliseconds + ",\"error\":" + Q(error) + ",\"windows\":["); 
-    for (int i = 0; i < wins.Count && i < 14; i++) { var w = wins[i]; if (i > 0) b.Append(','); b.Append("{\"h\":\"" + w.h.ToInt64() + "\",\"app\":" + Q(w.app) + ",\"title\":" + Q(w.title) + ",\"front\":" + (w.h == front ? "true" : "false") + ",\"min\":" + (w.min ? "true" : "false") + ",\"box\":[" + w.box.l + "," + w.box.t + "," + w.box.r + "," + w.box.b + "]}"); }
+    for (int i = 0; i < wins.Count && i < 60; i++) { var w = wins[i]; if (i > 0) b.Append(','); b.Append("{\"h\":\"" + w.h.ToInt64() + "\",\"app\":" + Q(w.app) + ",\"title\":" + Q(w.title) + ",\"front\":" + (w.h == front ? "true" : "false") + ",\"min\":" + (w.min ? "true" : "false") + (w.menu ? ",\"menu\":true" : "") + ",\"box\":[" + w.box.l + "," + w.box.t + "," + w.box.r + "," + w.box.b + "]}"); }
     b.Append("],\"items\":["); bool first = true;
     foreach (var r in rows) { if (!first) b.Append(','); first = false; b.Append("[" + Q(r.role) + "," + Q(r.name) + "," + N(r.r.X) + "," + N(r.r.Y) + "," + N(r.r.Width) + "," + N(r.r.Height) + "," + r.win + "," + (r.focus ? "1" : "0") + "]"); }
     return b.Append("]}").ToString();
@@ -163,6 +188,11 @@ public static class Desk {
     for (int k = 0; k < names.Length; k++) for (int i = 0; i < all.Count; i++) if (all[i].Key == names[k] && used.Add(i)) { index.Add(i); left.Add(x[k]); top.Add(y[k]); break; }
     Icons.Set(index.ToArray(), left.ToArray(), top.ToArray(), mode == "grid" ? info[3] & 4 : mode == "free" ? 0 : int.Parse(mode));
     return IconList();
+  }
+  // Same as clicking the X.
+  public static string Shut(string[] ids) {
+    foreach (var id in ids) { var h = new IntPtr(long.Parse(id)); if (IsWindow(h)) PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
+    return "true";
   }
   public static string Show(string id, int how) {
     var h = new IntPtr(long.Parse(id)); if (!IsWindow(h)) return "false";
@@ -223,6 +253,9 @@ while ($null -ne ($line = $in.ReadLine())) {
     if ($q.op -eq 'list') { $v = [Desk]::List($q.self, 0) }
     elseif ($q.op -eq 'focus') { $v = [Desk]::Focus($q.window) }
     elseif ($q.op -eq 'show') { $v = [Desk]::Show($q.window, $q.how) }
+    elseif ($q.op -eq 'shut') { $v = [Desk]::Shut(@($q.windows)) }
+    elseif ($q.op -eq 'running') { $v = ConvertTo-Json -Compress -InputObject @(Get-Process | Select-Object -ExpandProperty ProcessName -Unique) }
+    elseif ($q.op -eq 'quit') { Get-Process | Where-Object { $_.ProcessName -eq $q.name -and $_.Id -ne $PID } | Stop-Process -Force -ErrorAction SilentlyContinue; $v = 'true' }
     elseif ($q.op -eq 'place') { $v = [Desk]::Place($q.window, $q.x, $q.y, $q.w, $q.c) }
     elseif ($q.op -eq 'icons') { $v = [Desk]::IconList() }
     elseif ($q.op -eq 'arrange') { $v = [Desk]::Arrange(@($q.icons | ForEach-Object { $_[0] }), @($q.icons | ForEach-Object { $_[1] }), @($q.icons | ForEach-Object { $_[2] }), "$($q.mode)") }

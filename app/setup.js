@@ -370,6 +370,7 @@ async function loadProvider(login = false, detect = false, refresh = false) {
   $("notice").textContent = tr(descriptions[id]);
   $("fallback").hidden = true;
   $("login").hidden = true;
+  $("otherAccount").hidden = true;
   $("account").textContent = login
     ? tr("Finish signing in in your browser…")
     : tr("Checking ChatGPT…");
@@ -515,6 +516,10 @@ async function loadProvider(login = false, detect = false, refresh = false) {
       ? tr("Connected to ChatGPT")
       : reason || tr("Sign in to load your models.");
     $("login").hidden = !!list.length;
+    $("otherAccount").hidden = !list.length;
+    const who = list.length && (await sky.invoke("accountName"));
+    if (ticket !== generation) return;
+    if (who) $("account").textContent = who;
     if (!list.length) {
       $("modelList").replaceChildren(new Option(tr("No available models"), ""));
       return;
@@ -533,6 +538,12 @@ $("rescan").onclick = () =>
 $("localGuide").onclick = () =>
   sky.invoke("localGuide").catch((e) => warning(message(e)));
 $("login").onclick = () => loadProvider(true);
+$("otherAccount").onclick = async () => {
+  $("otherAccount").disabled = true;
+  await sky.invoke("changeAccount").catch((e) => warning(message(e)));
+  $("otherAccount").disabled = false;
+  loadProvider(false, false, true);
+};
 $("getKey").onclick = () =>
   sky.invoke("getKey", selected()).catch((e) => warning(message(e)));
 $("provider").onchange = () => loadProvider();

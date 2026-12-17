@@ -319,7 +319,8 @@ footer {
   padding: 0;
   font-size: 12px;
 }
-#login {
+#login,
+#otherAccount {
   color: var(--blue);
   flex-shrink: 0;
   padding: 4px;

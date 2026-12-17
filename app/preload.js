@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld("sky", {
         "startAtLogin",
         "pointerMode",
         "account",
+        "accountName",
+        "changeAccount",
         "routerModels",
         "gatewayModels",
         "localModels",

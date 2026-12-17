@@ -171,11 +171,17 @@ function windows() {
     waitForApprovalRelease: (options) => waitForApprovalRelease(held, options),
     waitForEnterRelease: (options) => waitForEnterRelease(held, options),
     move: (p) => {
-      if (!move(p.x, p.y)) throw Error("Windows could not move the pointer.");
+      if (!move(p.x, p.y))
+        throw Error(
+          "Windows blocks the mouse there. That window probably runs as administrator, like Task Manager. Use close or run instead.",
+        );
     },
     button: (_, down) => mouse(down ? 2 : 4, 0, 0, 0, 0),
     dragTo: (p) => {
-      if (!move(p.x, p.y)) throw Error("Windows could not move the pointer.");
+      if (!move(p.x, p.y))
+        throw Error(
+          "Windows blocks the mouse there. That window probably runs as administrator, like Task Manager. Use close or run instead.",
+        );
     },
     click(p, button, count) {
       const flag = button === "right" ? 8 : 2;

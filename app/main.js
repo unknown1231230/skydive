@@ -110,12 +110,23 @@ let visibility;
 const provider = () =>
   config.provider || availableKey(config, providerEnv) || "chatgpt";
 let auth;
-async function account(login) {
-  auth?.close("Sign-in cancelled.");
-  const client = (auth = new Server());
+let accountName = "";
+async function account(login, home, open = (url) => shell.openExternal(url)) {
+  const client = new Server([], home);
+  // Only another sign-in replaces one that is going on in the browser. Just
+  // looking which account is used must leave it alone.
+  if (login) {
+    auth?.close("Sign-in cancelled.");
+    auth = client;
+  }
   try {
-    const list = async () =>
-      codexModels((await client.request("model/list")).data);
+    const list = async () => {
+      const { account: who } = await client.request("account/read", {
+        refreshToken: false,
+      });
+      if (!home) accountName = who?.email || "";
+      return codexModels((await client.request("model/list")).data);
+    };
     if (await client.account()) return await list();
     if (!login) return [];
     const { authUrl, loginId } = await client.request("account/login/start", {
@@ -127,7 +138,7 @@ async function account(login) {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(
         () => reject(Error("Sign-in timed out. Try again.")),
-        180000,
+        home ? 600000 : 180000,
       );
       client.onError = (message) => {
         clearTimeout(timer);
@@ -140,22 +151,77 @@ async function account(login) {
         if (params.success) resolve(true);
         else reject(Error("Sign-in was cancelled."));
       };
-      shell.openExternal(authUrl).catch((e) => {
+      Promise.resolve(open(authUrl)).catch((e) => {
         clearTimeout(timer);
         reject(e);
       });
     });
-    return await list();
+    if (!home) return await list();
+    const { account: who } = await client.request("account/read", {
+      refreshToken: false,
+    });
+    return who;
   } finally {
     client.close();
     if (auth === client) auth = null;
   }
+}
+// Give Skydive a ChatGPT account of its own. The ChatGPT app keeps its own.
+let own;
+let trayMenu = () => {};
+async function changeAccount() {
+  const { dialog, clipboard } = require("electron");
+  // In front of the bar, which stays on top of everything else.
+  const over = bar?.isVisible() ? bar : undefined;
+  const { response } = await dialog.showMessageBox(over, {
+    type: "info",
+    title: "Skydive",
+    message: "Use a different ChatGPT account for Skydive",
+    detail:
+      "You sign in on ChatGPT's own page in your browser. Only Skydive changes. The ChatGPT app stays signed in as it is.\n\nIf your browser is already signed in to the other account, choose Copy link and paste it into a private window, so that you can pick the right account.",
+    buttons: ["Open sign-in page", "Copy link", "Cancel"],
+    cancelId: 2,
+  });
+  if (response === 2) return;
+  stop();
+  try {
+    const who = await own.change((home) =>
+      account(true, home, async (url) => {
+        if (response === 0) return shell.openExternal(url);
+        clipboard.writeText(url);
+        // Not awaited: the sign-in goes on behind it.
+        dialog.showMessageBox(over, {
+          type: "info",
+          title: "Skydive",
+          message: "Link copied",
+          detail: "Paste it into a private window within 10 minutes.",
+        });
+      }),
+    );
+    stop();
+    await dialog.showMessageBox(over, {
+      type: "info",
+      title: "Skydive",
+      message: "Skydive now uses " + (who?.email || "the other account"),
+      detail: "The ChatGPT app was not changed.",
+    });
+  } catch (e) {
+    await dialog.showMessageBox(over, {
+      type: "warning",
+      title: "Skydive",
+      message: "The account was not changed",
+      detail: e.message || "Sign-in did not finish.",
+    });
+  }
+  trayMenu();
 }
 const localOnlyMessage = "Try scroll, screenshot, open or label.";
 function setupHandler(name, fn) {
   if (!waylandOnly) ipcMain.handle(name, fn);
 }
 setupHandler("account", (_, login) => account(login));
+setupHandler("accountName", () => accountName);
+setupHandler("changeAccount", () => changeAccount());
 const shortcuts = new LocalCommands();
 // Keep overlay bounds and input transparency under XWayland. Hyprland handles
 // actual input and capture, including native Wayland clients.
@@ -1525,6 +1591,8 @@ else
     startedAtLogin = login.launchedAtLogin();
     locale = language(app.getPreferredSystemLanguages()[0] || app.getLocale());
     configPath = path.join(app.getPath("userData"), "preferences.json");
+    own = new (require("./own-account").OwnAccount)(app.getPath("userData"));
+    own.apply();
     // What people say stays out of files in the shared app.
     if (!app.isPackaged)
       traces.open(path.join(app.getPath("userData"), "trace.jsonl"));
@@ -1650,20 +1718,37 @@ else
         .resize({ width: 18, height: 18 }),
     );
     tray.setToolTip("Skydive");
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: tr("Show Opensky"), click: show },
-        { label: tr("Stop"), click: () => stop() },
-        { label: "Remove pictures and drawings", click: () => board.close() },
-        {
-          label: tr("Check for Updates…"),
-          visible: false,
-          click: () => updates.check(),
-        },
-        { type: "separator" },
-        { label: tr("Quit Opensky"), click: () => app.quit() },
-      ]),
-    );
+    trayMenu = () =>
+      tray.setContextMenu(
+        Menu.buildFromTemplate([
+          { label: tr("Show Opensky"), click: show },
+          { label: tr("Stop"), click: () => stop() },
+          { label: "Remove pictures and drawings", click: () => board.close() },
+          {
+            label: tr("Check for Updates…"),
+            visible: false,
+            click: () => updates.check(),
+          },
+          { type: "separator" },
+          {
+            label: "Use a different ChatGPT account…",
+            visible: !linux,
+            click: () => changeAccount(),
+          },
+          {
+            label: "Use the ChatGPT app's account again",
+            visible: !!own.home,
+            click: () => {
+              stop();
+              own.share();
+              trayMenu();
+            },
+          },
+          { type: "separator" },
+          { label: tr("Quit Opensky"), click: () => app.quit() },
+        ]),
+      );
+    trayMenu();
     tray.on("click", show);
     // Updates would come from the original Opensky and replace this version.
     // macOS activates the app on its first launch. That must not reveal a

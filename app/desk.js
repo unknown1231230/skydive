@@ -104,6 +104,17 @@ class Desk {
   focus(window) {
     return this.run("focus", { window });
   }
+  // Closes windows like their X does.
+  shut(windows) {
+    return this.run("shut", { windows });
+  }
+  // Names of the programs that are running, also without a window.
+  running() {
+    return this.run("running", {}, 3000);
+  }
+  quit(name) {
+    return this.run("quit", { name }, 5000);
+  }
   show(window, how) {
     return this.run(
       "show",

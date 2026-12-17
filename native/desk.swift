@@ -166,7 +166,7 @@ func list(_ selfPid: pid_t) -> [String: Any] {
   func visit(_ root: AXUIElement, _ index: Int, _ area: CGRect, _ until: Double, checkCover: Bool) {
     var queue = [root]
     var next = 0
-    while next < queue.count && rows.count < 900 && spent() < until {
+    while next < queue.count && rows.count < 5000 && spent() < until {
       let e = queue[next]
       next += 1
       var values: CFArray?
@@ -312,6 +312,18 @@ func focus(_ id: String) -> Bool {
       1.5, until: { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid })
   }
   return false
+}
+// The same as Quit in the app's menu. It needs no permission of its own.
+func quit(_ name: String) -> String {
+  let apps = NSWorkspace.shared.runningApplications.filter { $0.localizedName == name }
+  if apps.isEmpty { return "none" }
+  let pids = apps.map { $0.processIdentifier }
+  for app in apps { app.terminate() }
+  for _ in 0..<40 {
+    if pids.allSatisfy({ kill($0, 0) != 0 }) { return "gone" }
+    usleep(100_000)
+  }
+  return "left"
 }
 func setFrame(
   _ w: AXUIElement, _ pid: pid_t, _ x: Double, _ y: Double, _ wide: Double, _ tall: Double
@@ -517,6 +529,7 @@ while let line = readLine() {
     case "icons": answer(id, icons() ?? NSNull())
     case "arrange": answer(id, arrange(q["icons"] as? [[Any]] ?? [], text("mode")))
     case "apps": answer(id, installed())
+    case "quit": answer(id, quit(text("name")))
     default: answer(id, NSNull())
     }
   }

@@ -243,9 +243,13 @@ function quick(input) {
             text,
           ) && { bare: true }),
       };
+  // "Play this, then go back to that" is more than a song's name.
+  const more =
+    /\b(?:and|then|after)\b.*\b(?:then|add|go|going|back|queue|pause|stop|skip|open|play|put)\b|\bqueue\b|\b(?:next|after (?:this|that|it)|no lyrics|without (?:the )?(?:lyrics|words))$/;
   const song =
+    !more.test(text) &&
     /^play (?:me )?(?:the song )?(.+?)( (?:on|in|from) spotify)?$/.exec(text);
-  const list = /^(?:(?:my|the) )?(.+?) playlist$/.exec(song?.[1] || "");
+  const list = /^(?:(?:my|the) )?(.+?) playlist$/.exec((song && song[1]) || "");
   if (list && !unnamed.test(song[1]))
     return { do: "play", text: list[1], playlist: true };
   if (
@@ -267,6 +271,22 @@ function quick(input) {
     return { do: "watch", stop: true };
   const plan = windowPlan(text);
   if (plan) return { do: "window", ...plan };
+  const gone = / (?:completely|fully|for good|all the way)$/;
+  const shut =
+    /^(?:(completely|fully|force) )?(close|quit|exit|kill)d? (?:out of )?((?:\S+ ){0,2}\S+)$/.exec(
+      text.replace(gone, ""),
+    );
+  if (
+    shut &&
+    !/^(?:it|this|that|these|those|them|the|a|an|my|all|every\w*|out|up|down|windows?|tabs?|page|menu|full ?screen)\b|\b(?:and|then|tabs?|windows?)\b/.test(
+      shut[3],
+    )
+  )
+    return {
+      do: "close",
+      text: shut[3],
+      fully: !!shut[1] || shut[2] === "kill" || gone.test(text),
+    };
   if (/^(?:un)?mute(?: (?:the |my )?(?:sound|volume|computer|pc))?$/.test(text))
     return { do: "press", text: "volumemute", say: "Done" };
   const volume =

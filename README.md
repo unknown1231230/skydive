@@ -19,7 +19,7 @@ You need your own ChatGPT account. A paid plan gives you more use before you hit
 
 ### Mac with Apple silicon
 
-**The Mac version is new.** It passed automatic checks on a Mac with macOS 15: it opens, understands speech, clicks, types, moves and resizes windows, arranges desktop icons and opens websites. Nobody has used it signed in to ChatGPT on a Mac yet, and Spotify, counting and pictures that follow your hand are untested there. It does not run on older Intel Macs.
+**The Mac version is new.** It passed automatic checks on a Mac with macOS 15: it opens, understands speech, clicks, types, moves, resizes and closes windows, runs commands, arranges desktop icons and opens websites. Nobody has used it signed in to ChatGPT on a Mac yet, and Spotify, counting and pictures that follow your hand are untested there. It does not run on older Intel Macs.
 
 1. Download the **.dmg** from [Releases](../../releases/latest), open it and drag Skydive to Applications.
 2. Open Skydive. macOS will block it the first time, because it isn't signed by a registered developer. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. If it says Skydive is damaged instead, open Terminal, run `xattr -cr /Applications/Skydive.app` and open it again.
@@ -35,6 +35,9 @@ You need your own ChatGPT account. A paid plan gives you more use before you hit
 | "Drag this file into that folder" | Drags things with the mouse |
 | "Clean up my desktop", "put it back" | Groups your icons neatly, and can undo it |
 | "Play Imagine by John Lennon", "play my road trip playlist", "pause" | Controls Spotify |
+| "Play Riptide next, then go back to this playlist" | Adds to Spotify's queue |
+| "Close Chrome", "close Discord completely" | Closes an app, or also ends it in the background |
+| "What's using the most memory?" | Runs a command and tells you the answer |
 | "Letter B", "next unanswered question" | Answers and moves through practice quizzes with lettered choices and a "Question 12 of 50" button |
 | "Whenever I say next, do ..." | Follows your rule until you close Skydive |
 | "Put an apple in my hand" (with the camera open) | Puts a picture on screen that follows your hand |
@@ -45,15 +48,18 @@ You need your own ChatGPT account. A paid plan gives you more use before you hit
 ## Before you use it
 
 - **It acts without asking.** It clicks and types as you, straight away. It won't press buttons like Send, Delete, Buy or Submit unless you asked for that or said yes, but it can still get things wrong, for example when a button has an unusual name or Enter sends a message. You can turn on approvals in Settings.
+- **It can run commands.** It uses PowerShell, or the shell on a Mac, to look things up, end programs and open settings pages. It only deletes, overwrites, downloads, installs or shuts down if your request asks for that. Commands about passwords, admin rights and security settings are blocked. These checks look at the words in a command, so they can miss something.
 - **What leaves your computer.** When you ask for something, a screenshot and a list of what is on screen go to ChatGPT through your account, along with the song that is playing and your Spotify playlist names when you talk about music. While it counts or watches something, it sends pictures every few seconds. Close anything private first. Picture requests search [Openverse](https://openverse.org).
 - **What stays.** Your voice is turned into text on your own computer. Recordings are not saved or sent.
-- It uses your ChatGPT plan's limits.
+- It uses your ChatGPT plan's limits. It runs on GPT-6.1 Terra, or GPT-6 Luna if your account doesn't have Terra. You can choose another model in Settings.
 
 ## If something is wrong
 
 - **It doesn't hear you:** choose the right microphone in Settings.
 - **It says speech isn't ready:** wait a few seconds after opening it and press the microphone again.
 - **The sign-in page didn't finish:** press the microphone again.
+- **You want another ChatGPT account:** Settings → Connection → **Change account**. Only Skydive changes. The ChatGPT app and Codex keep theirs.
+- **It can't click in Task Manager:** Windows blocks that. Say "close … completely" instead.
 - **Remove it:** Windows Settings → Apps → Skydive (unofficial). On a Mac, drag it to the Trash.
 
 ## Build it yourself

@@ -34,6 +34,9 @@ const programs = {
     settings: "systemsettings",
   },
 };
+// Windows itself needs these.
+const needed =
+  /^(?:explorer|applicationframehost|csrss|winlogon|wininit|services|lsass|svchost|dwm|system|registry|smss|fontdrvhost|sihost|searchhost|startmenuexperiencehost)$/i;
 const extras =
   /uninstall|readme|website|reset|help|documentation|release notes/i;
 function matchApp(name, apps, exact) {
@@ -68,7 +71,8 @@ const small =
 const area = ({ box: [l, t, r, b] = [0, 0, 0, 0] }) => (r - l) * (b - t);
 // An app can have a small floating window, like Spotify's mini player. Its
 // plain name means the main one. loose also looks for the name in titles.
-function matchWindow(name, windows, loose, platform = process.platform) {
+function matchWindow(name, all, loose, platform = process.platform) {
+  const windows = all.filter((w) => !w.menu);
   const tiny = small.test(name);
   const base = name
     .replace(small, " ")
@@ -156,6 +160,17 @@ function results(state) {
       return {
         button,
         top: !name && !!row,
+        // Where a right-click means the song: its name, or else its row.
+        spot:
+          row &&
+          (items.find(
+            (i) =>
+              i !== row &&
+              i[0] !== "button" &&
+              i[1] === row[1] &&
+              inside(i, row),
+          ) ||
+            row),
         title: row ? row[1] : name.replace(/ by .*/i, ""),
         names,
         text: [name, ...names].join(" "),
@@ -214,7 +229,7 @@ function playlists(state) {
         (i[1] === "Play " + m[1] || i[1] === "Pause " + m[1]) &&
         Math.abs(i[3] + i[5] / 2 - row[3] - row[5] / 2) < row[5],
     );
-    return button ? [{ title: m[1], button }] : [];
+    return button ? [{ title: m[1], button, row }] : [];
   });
 }
 function libraryRow(name, state) {
@@ -630,6 +645,85 @@ function createHands({
         ? `Opened ${app[2]}`
         : `Started ${app[2]}, but its window hasn't appeared yet`;
     },
+    // Closes an app's windows like their X does. fully also ends what stays
+    // running in the background.
+    async close({ text, fully }, desk, alive) {
+      const name = text
+        .replace(/^(?:the|my) /i, "")
+        .replace(/ (?:app|windows?|completely|fully)$/i, "")
+        .trim();
+      if (mac) {
+        const now = await desk.list();
+        const app =
+          matchWindow(name, now?.windows || [])?.app ||
+          matchApp(name, await desk.apps())?.[2];
+        alive();
+        if (!app) throw Error(`No installed app is called "${name}".`);
+        if (/^(?:electron|skydive)$/i.test(app))
+          throw Error(
+            "That is Skydive itself. It quits from its menu bar icon.",
+          );
+        const how = await desk.quit(app);
+        alive();
+        if (how === "gone") return `Closed ${app}`;
+        throw Error(
+          how === "none"
+            ? `${app} isn't running.`
+            : `${app} is still open. It may be asking about unsaved work, so look.`,
+        );
+      }
+      const state = await desk.list();
+      alive();
+      if (!state) throw Error("The windows can't be read right now.");
+      const store = /^applicationframehost$/i;
+      const w =
+        matchWindow(name, state.windows) ||
+        matchWindow(
+          name,
+          state.windows.filter((i) => store.test(i.app)),
+          true,
+        );
+      const key = alias[squash(name)] || squash(name);
+      const want = programs.win32[key] || key;
+      const program =
+        w?.app ||
+        ((await desk.running()) || []).find((i) => squash(i) === want);
+      alive();
+      if (!program) throw Error(`${title(name)} isn't running.`);
+      if (/^(?:electron|skydive)$/i.test(program))
+        throw Error("That is Skydive itself. It quits from its tray icon.");
+      const own = state.windows.filter(
+        (i) =>
+          !i.menu && i.app === program && (!store.test(program) || i.h === w.h),
+      );
+      if (own.length) await desk.shut(own.map((i) => i.h));
+      let left = own;
+      for (let i = 0; i < 20 && left.length; i++) {
+        await wait(150);
+        const now = await desk.list();
+        alive();
+        if (now) left = now.windows.filter((i) => own.some((o) => o.h === i.h));
+      }
+      if (left.length)
+        throw Error(
+          `${title(name)} still has a window open. It may be asking about unsaved work, so look. If it is stuck and they want it gone, end it with run.`,
+        );
+      // Nothing but the background was left of it, or they want that gone too.
+      if ((fully || !own.length) && !needed.test(program)) {
+        await desk.quit(program);
+        for (let i = 0; i < 8; i++) {
+          const now = await desk.running();
+          alive();
+          if (now && !now.includes(program))
+            return `Closed ${title(name)} completely, also in the background`;
+          await wait(250);
+        }
+        throw Error(
+          `${title(name)} is still running in the background. It may run as administrator.`,
+        );
+      }
+      return `Closed ${title(name)}`;
+    },
     async go(text, desk, alive, playing) {
       const url = address(text);
       await media("baseline");
@@ -656,6 +750,39 @@ function createHands({
       alive();
       return `Opened ${new URL(url).hostname} in a new browser tab`;
     },
+    // The best match for a song in Spotify's search.
+    async song(song, liked, desk, alive) {
+      await this.go(
+        liked
+          ? "spotify:collection:tracks"
+          : "spotify:search:" + song.replace(/ by /i, " "),
+        desk,
+        alive,
+        true,
+      );
+      let button, title, spot;
+      for (let last = "", same = 0, i = 0; i < 30 && !button; i++) {
+        const now = await desk.list();
+        alive();
+        const found = playButton(liked ? "Liked Songs" : song, now);
+        const page = results(now)
+          .map((r) => r.title + r.button[3])
+          .join();
+        same = page === last ? same + 1 : 0;
+        last = page;
+        // Results reshuffle while loading. Wait until the page holds still.
+        if (found && same >= 3) {
+          button = found;
+          const hit = results(now).find(
+            (r) => r.button.join() === found.join(),
+          );
+          title = hit?.title;
+          spot = hit?.spot;
+        } else await wait(100);
+      }
+      if (!button) throw Error(`Spotify has no Play button for "${song}".`);
+      return { button, title, row: spot };
+    },
     // Search Spotify, press Play on the best match and check that it started.
     async play(step, desk, alive) {
       const { text: song, liked } = step;
@@ -667,29 +794,7 @@ function createHands({
       }
       if (step.ifFront && front(state)?.app !== "Spotify")
         throw Error("Spotify isn't in front.");
-      await this.go(
-        liked
-          ? "spotify:collection:tracks"
-          : "spotify:search:" + song.replace(/ by /i, " "),
-        desk,
-        alive,
-        true,
-      );
-      let button;
-      for (let last = "", same = 0, i = 0; i < 30 && !button; i++) {
-        const now = await desk.list();
-        alive();
-        const found = playButton(liked ? "Liked Songs" : song, now);
-        const page = results(now)
-          .map((r) => r.title + r.button[3])
-          .join();
-        same = page === last ? same + 1 : 0;
-        last = page;
-        // Results reshuffle while loading. Wait until the page holds still.
-        if (found && same >= 3) button = found;
-        else await wait(100);
-      }
-      if (!button) throw Error(`Spotify has no Play button for "${song}".`);
+      const { button } = await this.song(song, liked, desk, alive);
       const [, name, x, y, w, h] = button;
       if (/^play/i.test(name))
         await this.click(
@@ -708,15 +813,8 @@ function createHands({
       throw Error("Spotify didn't start playing.");
     },
     playlists: (state) => playlists(state).map((r) => r.title),
-    // Playlists in the library have their own Play button in the sidebar.
-    async playlist({ text, playlist }, state, desk, alive) {
-      if (!playlist) return;
-      const name = text.replace(/^(?:my|the) | playlist$/gi, "");
-      const big = state?.windows.find(
-        (w) => /^spotify$/i.test(w.app) && (w.min || w.box[2] - w.box[0] > 600),
-      );
-      if (!big || !big.front) await this.open("spotify", desk, alive);
-      const before = await desk.media("status", "spotify");
+    // A playlist's row in the library, or else in the search.
+    async library(name, desk, alive) {
       let hit;
       for (let i = 0; i < 12 && !hit; i++) {
         hit = libraryRow(name, await desk.list());
@@ -732,7 +830,62 @@ function createHands({
         }
       }
       if (!hit) throw Error(`There is no playlist called "${name}" in view.`);
-      const { button, title } = hit;
+      return hit;
+    },
+    // Adds to the queue with Spotify's own right-click menu.
+    async queue({ text, playlist }, desk, alive) {
+      const own = (state) =>
+        (state?.items || []).filter((i) =>
+          /^spotify$/i.test(state.windows[i[6]]?.app || ""),
+        );
+      const entry = (state) =>
+        own(state).find(
+          (i) => i[0] === "menuitem" && /^add to (?:the )?queue$/i.test(i[1]),
+        );
+      const middle = ([, , x, y, w, h]) => ({
+        x: Math.round(x + w / 2),
+        y: Math.round(y + h / 2),
+      });
+      let hit;
+      if (playlist) {
+        await this.open("spotify", desk, alive);
+        const name = text.replace(/^(?:my|the) | playlist$/gi, "");
+        hit = await this.library(name, desk, alive);
+      } else hit = await this.song(text, false, desk, alive);
+      await this.click(middle(hit.row || hit.button), "right", 1);
+      let add;
+      for (let last = "", i = 0; i < 20 && !add; i++) {
+        await wait(100);
+        const found = entry(await desk.list());
+        alive();
+        // Menus slide into place. Wait until it holds still.
+        if (found && last === found.join()) add = found;
+        last = found?.join() || "";
+      }
+      if (!add)
+        throw Error(
+          `Spotify's menu for "${hit.title || text}" has no Add to queue.`,
+        );
+      await this.click(middle(add), "left", 1);
+      for (let i = 0; i < 15; i++) {
+        await wait(100);
+        const state = await desk.list();
+        alive();
+        if (state && !entry(state))
+          return `Added ${hit.title || text} to the queue. It plays after the current song, then what was on goes on`;
+      }
+      throw Error("Spotify's menu stayed open, so nothing was added.");
+    },
+    // Playlists in the library have their own Play button in the sidebar.
+    async playlist({ text, playlist }, state, desk, alive) {
+      if (!playlist) return;
+      const name = text.replace(/^(?:my|the) | playlist$/gi, "");
+      const big = state?.windows.find(
+        (w) => /^spotify$/i.test(w.app) && (w.min || w.box[2] - w.box[0] > 600),
+      );
+      if (!big || !big.front) await this.open("spotify", desk, alive);
+      const before = await desk.media("status", "spotify");
+      const { button, title } = await this.library(name, desk, alive);
       if (/^pause/i.test(button[1])) return `Already playing ${title}`;
       const [, , x, y, w, h] = button;
       await this.click(
