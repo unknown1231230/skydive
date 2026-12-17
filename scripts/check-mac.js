@@ -135,7 +135,7 @@ app.whenReady().then(async () => {
     await hands.open("calculator", desk, alive, true);
     const [l, t, r] = (await find("Calculator")).box;
     const from = { x: Math.round((l + r) / 2), y: t + 10 };
-    await hands.drag(from, { x: from.x + 160, y: from.y + 90 }, alive);
+    await hands.drag([from, { x: from.x + 160, y: from.y + 90 }], alive);
     await wait(400);
     const now = (await find("Calculator")).box;
     must(
