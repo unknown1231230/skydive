@@ -1,5 +1,7 @@
 // Moves the mouse, types and opens things for the Windows engine.
 const { setTimeout: wait } = require("node:timers/promises");
+const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { plan, along, findIcon } = require("./icons");
@@ -304,11 +306,21 @@ const shifted = {
 };
 const modifier =
   /^(?:ctrl|control|shift|alt|option|opt|cmd|command|win|windows|meta|super|primary)$/;
+// "up left up left", as people write moves in a game.
+const single =
+  /^(?:up|down|left|right|enter|space|tab|escape|backspace|delete|[a-z0-9])$/;
 function presses(text) {
   return text
     .trim()
     .toLowerCase()
+    .replace(/\b(up|down|left|right) arrow\b/g, "$1")
     .split(/\s*(?:, (?=\S)|,(?=[a-z]{2})|\bthen\b)\s*/)
+    .flatMap((part) => {
+      const words = part.trim().split(/\s+/);
+      return words.length > 1 && words.every((w) => single.test(w))
+        ? words
+        : [part];
+    })
     .filter(Boolean)
     .map((chord) => {
       let s = chord
@@ -339,6 +351,52 @@ function launch(file, args) {
   });
 }
 
+const opens =
+  /\.(?:pdf|docx?|odt|rtf|txt|md|csv|xlsx?|ods|pptx?|odp|png|jpe?g|gif|webp|bmp|heic|svg|mp3|wav|flac|m4a|mp4|mov|mkv|avi|webm|zip|epub)$/i;
+// The full path of something that is safe to open.
+function safeFile(text, mine = new Set(), home = os.homedir()) {
+  const name = text.trim().replace(/^["']|["']$/g, "");
+  const full =
+    // Something it made itself can be called by its name alone.
+    [...mine].find((f) => path.basename(f) === name) ||
+    path.resolve(home, name.replace(/^~(?=[\\/]|$)/, home));
+  if (/^[\\/]{2}/.test(full))
+    throw Error("Only files on this computer can be opened.");
+  let info;
+  try {
+    info = fs.statSync(full);
+  } catch {
+    throw Error(
+      `there is no file ${JSON.stringify(name)}. Find its full path with run first.`,
+    );
+  }
+  if (!info.isDirectory() && !opens.test(full) && !mine.has(full))
+    throw Error(
+      "that kind of file could run something, so it was not opened. Documents, pictures, music, video and folders are fine.",
+    );
+  return full;
+}
+const makes = /\.(?:html?|txt|md|csv|svg|json)$/i;
+// Where something new goes: our own folder, never over something else.
+function freshFile(name, folder, mine = new Set()) {
+  const clean = path
+    .basename(name.replace(/\\/g, "/"))
+    .replace(/[^\p{L}\p{N} ._()-]+/gu, "")
+    .replace(/^[. ]+/, "")
+    .slice(-80);
+  if (!makes.test(clean) || clean.length < 4)
+    throw Error("make can write html, txt, md, csv, svg and json files.");
+  const { name: stem, ext } = path.parse(clean);
+  for (let i = 1; ; i++) {
+    const full = path.join(folder, i > 1 ? `${stem} ${i}${ext}` : clean);
+    // A better version of what it made itself may replace it.
+    if (mine.has(full) || !fs.existsSync(full)) return full;
+  }
+}
+const isFile = (text) =>
+  /^\s*["']?(?:[a-z]:[\\/]|~[\\/]|\/(?:Users|home)\/)/i.test(text) ||
+  (opens.test(text.trim()) && /[\\/]/.test(text));
+
 function createHands({
   driver,
   screen,
@@ -346,13 +404,21 @@ function createHands({
   clipboard,
   media,
   openExternal,
+  openPath,
+  documents,
+  record,
+  stopRecording,
+  ownEscape,
   park,
   label,
   board,
   ours,
+  own,
 }) {
   // Icon layouts from before each change, so they can be put back.
   const layouts = [];
+  // Files it made while the app is open.
+  const made = new Set();
   // A Mac measures the mouse, windows and screen in the same units.
   const real = (rect) => (mac ? rect : screen.dipToScreenRect(null, rect));
   const dip = (p) => (mac ? p : screen.screenToDipPoint(p));
@@ -362,6 +428,10 @@ function createHands({
   };
   const bounds = () => real(primary().bounds);
   async function move(p) {
+    if (own) {
+      driver.move(p);
+      return wait(25);
+    }
     for (let i = 0; i < 5; i++) {
       driver.move(p);
       await wait(i ? 40 : 25);
@@ -372,7 +442,7 @@ function createHands({
       takeover: true,
     });
   }
-  const settle = (min, max) => media("settle", { min, max });
+  const settle = (min, max, idle) => media("settle", { min, max, idle });
   const front = (state) => state?.windows.find((w) => w.front);
   // Chrome gives up one pixel when it is full screen behind another window.
   const full = (w) => {
@@ -481,12 +551,146 @@ function createHands({
     }
   }
   const needFocus = () => {
+    // Our own window may be in front while the keys belong to another one.
+    if (own?.behind()) return;
     if (ours())
       throw Error(
         "No app has keyboard focus. Click a text box or a window first.",
       );
   };
+  // Press, travel in small steps like a hand would, and always let go.
+  async function pull([from, to], alive) {
+    await move(from);
+    alive();
+    const far = Math.hypot(to.x - from.x, to.y - from.y);
+    if (far < 3) throw Error("The start and end of the drag are the same.");
+    const hops = Math.max(14, Math.min(40, Math.round(far / 40)));
+    const at = (k) => ({
+      x: Math.round(from.x + (to.x - from.x) * k),
+      y: Math.round(from.y + (to.y - from.y) * k),
+    });
+    let here = from;
+    driver.button(from, true);
+    try {
+      await wait(90);
+      // Files and links are only picked up after a first small move.
+      const nudge = Math.min(0.5, 10 / far);
+      for (const k of [0.5, 1]) {
+        driver.dragTo((here = at(nudge * k)));
+        await wait(40);
+      }
+      await wait(110);
+      for (let i = 1; i <= hops; i++) {
+        const t = i / hops;
+        driver.dragTo((here = at(nudge + (1 - nudge) * (t * t * (3 - 2 * t)))));
+        await wait(15);
+      }
+      // Drop targets notice what is above them only while it moves.
+      for (const off of [2, 0, 1, 0]) {
+        await wait(50);
+        driver.dragTo((here = { x: to.x + off, y: to.y }));
+      }
+      await wait(120);
+    } finally {
+      driver.button(here, false);
+    }
+  }
+
+  // A stroke through many points, for drawing and signatures.
+  async function draw(path, alive) {
+    const from = path[0];
+    if (own) driver.move(from);
+    else await move(from);
+    await wait(25);
+    let here = from;
+    driver.button(from, true);
+    try {
+      await wait(20);
+      for (const next of path.slice(1)) {
+        const far = Math.hypot(next.x - here.x, next.y - here.y);
+        const start = here;
+        const hops = Math.max(1, Math.ceil(far / 24));
+        for (let i = 1; i <= hops; i++) {
+          alive();
+          here = {
+            x: Math.round(start.x + ((next.x - start.x) * i) / hops),
+            y: Math.round(start.y + ((next.y - start.y) * i) / hops),
+          };
+          driver.dragTo(here);
+          own?.show(here, "drag");
+          await wait(6);
+        }
+      }
+      await wait(20);
+    } finally {
+      driver.button(here, false);
+    }
+  }
+  // For ctrl+s and the like in a window the person isn't using: switch to it
+  // for a blink and give their window back.
+  async function borrowFront(act) {
+    // Never between the person's own keystrokes.
+    for (let i = 0; i < 80 && own.busy(); i++) await wait(50);
+    if (own.busy())
+      throw Error(
+        "The person is typing in another window, and this one only takes the real keyboard. Try another way.",
+      );
+    const theirs = own.win.front();
+    const ours = own.target();
+    if (!own.win.raise(ours))
+      throw Error("That window would not come to the front for the keys.");
+    await wait(40);
+    try {
+      await act();
+      await wait(40);
+    } finally {
+      own.used();
+      // A window that opened because of it stays.
+      if (theirs && own.win.front() === ours) own.win.raise(theirs);
+    }
+  }
+  // One key or combination, where it belongs.
+  async function chordTo(chord) {
+    const keys = own?.behind() && driver.chord(chord);
+    const really = () => {
+      // Not the person's way of saying stop.
+      if (ownEscape && /\besc/i.test(chord)) ownEscape.at = Date.now();
+      own?.used();
+      driver.press(chord);
+    };
+    if (!keys) really();
+    else if (!own.hears()) await borrowFront(really);
+    else if (keys.names.length) await own.chord(keys.names, keys.code);
+    else await own.plain(keys.code);
+  }
+  // Typing with the real keyboard, into the window in front.
+  async function typeFront(text, alive) {
+    own?.used();
+    // Paste long text, but never at the cost of a copied picture or file.
+    if (text.length > 60) {
+      const held = await clipboard.read();
+      const kinds = held.flatMap((item) => item.types);
+      if (kinds.every((kind) => kind.startsWith("text/"))) {
+        const old = kinds.length ? await clipboard.readText() : "";
+        await clipboard.writeText(text);
+        alive();
+        driver.press("primary+v");
+        await wait(250);
+        await clipboard.writeText(old);
+        own?.used();
+        return;
+      }
+    }
+    for (const c of text.replace(/\r\n?/g, "\n")) {
+      alive();
+      if (c === "\n") driver.press("enter");
+      else driver.type(c);
+      await wait(12);
+    }
+    own?.used();
+  }
   return {
+    own,
     bounds,
     board,
     wait,
@@ -501,61 +705,71 @@ function createHands({
         y: ((p.y - b.y) * 1000) / b.height,
       });
     },
-    async click(p, button, count) {
+    // modifiers: keys to hold, like shift to select everything in between.
+    async click(p, button, count, modifiers = []) {
       if (park(dip(p))) await wait(40);
-      await move(p);
-      driver.click(p, button, count);
-    },
-    // Press, travel in small steps like a hand would, and always let go.
-    async drag(from, to, alive) {
-      if (park(dip(from))) await wait(40);
-      await move(from);
-      alive();
-      const far = Math.hypot(to.x - from.x, to.y - from.y);
-      if (far < 3) throw Error("The start and end of the drag are the same.");
-      const hops = Math.max(14, Math.min(40, Math.round(far / 40)));
-      const at = (k) => ({
-        x: Math.round(from.x + (to.x - from.x) * k),
-        y: Math.round(from.y + (to.y - from.y) * k),
-      });
-      let here = from;
-      driver.button(from, true);
+      if (own && (!modifiers.length || own.canHold(p, modifiers)))
+        return own.click(p, button, count, modifiers);
+      const back = cursor();
+      if (own) {
+        own.follow(own.at(p).root);
+        own.show(p, "click");
+        await own.free();
+        driver.move(p);
+        await wait(25);
+      } else await move(p);
+      const act = async () => {
+        driver.click(p, button, count);
+        await wait(25);
+      };
       try {
-        await wait(90);
-        // Files and links are only picked up after a first small move.
-        const nudge = Math.min(0.5, 10 / far);
-        for (const k of [0.5, 1]) {
-          driver.dragTo((here = at(nudge * k)));
-          await wait(40);
-        }
-        await wait(110);
-        for (let i = 1; i <= hops; i++) {
-          const t = i / hops;
-          driver.dragTo(
-            (here = at(nudge + (1 - nudge) * (t * t * (3 - 2 * t)))),
-          );
-          await wait(15);
-        }
-        // Drop targets notice what is above them only while it moves.
-        for (const off of [2, 0, 1, 0]) {
-          await wait(50);
-          driver.dragTo((here = { x: to.x + off, y: to.y }));
-        }
-        await wait(120);
+        await (modifiers.length ? driver.hold(modifiers, act) : act());
       } finally {
-        driver.button(here, false);
+        // The mouse belongs to the person. Put it back where it was.
+        if (own) {
+          driver.move(back);
+          own.used();
+        }
       }
     },
-    async scroll(p, dy) {
+    // path: every point to pass through, so it can also draw. drawn: it is a
+    // line to draw, not a thing to carry.
+    async drag(path, alive, modifiers = [], drawn = path.length > 2) {
+      if (park(dip(path[0]))) await wait(40);
+      const go = () => (drawn ? draw(path, alive) : pull(path, alive));
+      if (own && drawn && !modifiers.length && own.canDraw(path[0]))
+        return own.draw(path, alive);
+
+      const held = () => (modifiers.length ? driver.hold(modifiers, go) : go());
+      if (!own) return held();
+      own.follow(own.at(path[0]).root);
+      await own.free();
+      const back = cursor();
+      own.show(path[0], "drag");
+      try {
+        await held();
+      } finally {
+        driver.move(back);
+        own.used();
+      }
+    },
+    async scroll(p, dy, sideways) {
+      if (own) return own.scroll(p, dy, sideways);
       if (p) await move(p);
       driver.scroll(dy);
     },
-    async press(text) {
+    // gap: time between keys. Games need a moment to finish each move.
+    async press(text, { times = 1, gap = 45, alive = () => {} } = {}) {
       needFocus();
-      for (const [i, chord] of presses(text).entries()) {
-        if (i) await wait(60);
+      const chords = presses(text);
+      const all = Array.from({ length: Math.min(200, times) }, () => chords)
+        .flat()
+        .slice(0, 400);
+      for (const [i, chord] of all.entries()) {
+        if (i) await wait(gap);
+        alive();
         try {
-          driver.press(chord);
+          await chordTo(chord);
         } catch (e) {
           if (!/unsupported/i.test(e.message)) throw e;
           // A lone symbol without a key of its own can still be typed.
@@ -569,35 +783,79 @@ function createHands({
     },
     async type(text, alive) {
       needFocus();
-      // Paste long text, but never at the cost of a copied picture or file.
-      if (text.length > 60) {
-        const held = await clipboard.read();
-        const kinds = held.flatMap((item) => item.types);
-        if (kinds.every((kind) => kind.startsWith("text/"))) {
-          const old = kinds.length ? await clipboard.readText() : "";
-          await clipboard.writeText(text);
-          alive();
-          driver.press("primary+v");
-          await wait(250);
-          await clipboard.writeText(old);
-          return;
-        }
-      }
-      for (const c of text.replace(/\r\n?/g, "\n")) {
-        alive();
-        if (c === "\n") driver.press("enter");
-        else driver.type(c);
-        await wait(12);
-      }
+      if (!own?.behind()) return typeFront(text, alive);
+      if (own.hears()) return own.type(text, alive);
+      return borrowFront(() => typeFront(text, alive));
     },
     // Keys meant for an app go to its window. Never launches anything.
     async aim(name, desk, alive) {
       const state = await desk.list();
       alive();
       const w = state && matchWindow(name, state.windows);
-      if (w && !w.front && !(await desk.focus(w.h)))
+      if (!w) return;
+      // Its keys find it without pushing the person's window away.
+      if (own && !w.min) return own.follow(w.h);
+      if (!w.front && !(await desk.focus(w.h)))
         throw Error(`Could not bring ${w.app} to the front.`);
-      if (w && !w.front) await wait(120);
+      if (!w.front) await wait(120);
+    },
+    // Keeps keys down for a while, like running right in a game.
+    async keep(text, ms, alive) {
+      needFocus();
+      const names = text
+        .toLowerCase()
+        .split(/[\s+,]+/)
+        .filter(Boolean);
+      const hold = () =>
+        driver.hold(
+          names,
+          async () => {
+            const until = performance.now() + Math.min(10000, ms);
+            while (performance.now() < until) {
+              alive();
+              await wait(30);
+            }
+          },
+          true,
+        );
+      if (!own?.behind()) {
+        await hold();
+        return own?.used();
+      }
+      const held = names.filter((n) => /^(?:ctrl|control|shift|alt)$/.test(n));
+      const codes = names
+        .filter((n) => !held.includes(n) || held.length === names.length)
+        .map((n) => driver.chord(n)?.code);
+      if (own.hears() && codes.every(Boolean))
+        return own.keep(codes, Math.min(10000, ms), alive, held);
+      return borrowFront(hold);
+    },
+    // A document, picture or folder, in the program that is set for it. Never
+    // something that can run by itself.
+    async file(text) {
+      const full = safeFile(text, made);
+      const problem = await openPath(full);
+      if (problem) throw Error(problem);
+      own?.follow(0);
+      await settle(400, 3000);
+      return `Opened ${path.basename(full)}`;
+    },
+    crop: (area) => media("crop", area),
+    record,
+    stopRecording,
+    // A page, game, list or note of its own, opened right away.
+    async make(name, text) {
+      const folder = path.join(documents(), "Skydive");
+      fs.mkdirSync(folder, { recursive: true });
+      const full = freshFile(name, folder, made);
+      fs.writeFileSync(full, text);
+      made.add(full);
+      await media("baseline");
+      const problem = await openPath(full);
+      if (problem) throw Error(problem);
+      own?.follow(0);
+      await settle(400, 3000);
+      return `Made ${path.basename(full)} in Documents, Skydive, and opened it. Its full path is ${full}`;
     },
     async open(name, desk, alive, exact) {
       if (!name.trim()) throw Error("open needs an app name.");
@@ -616,6 +874,7 @@ function createHands({
           throw Error(
             `${title(w.app)} did not stay in front${now ? ". " + title(now.app) + " is in front" : ""}.`,
           );
+        own?.follow(w.h);
         return `${title(w.app)} is in front`;
       }
       // Don't hold up a request that probably isn't an app name.
@@ -641,6 +900,7 @@ function createHands({
         if (front(now) && front(now).h !== old) break;
       }
       await settle(250, 1500);
+      if (front(now) && front(now).h !== old) own?.follow(front(now).h);
       return front(now) && front(now).h !== old
         ? `Opened ${app[2]}`
         : `Started ${app[2]}, but its window hasn't appeared yet`;
@@ -748,6 +1008,7 @@ function createHands({
       await openExternal(url);
       await settle(700, 3500);
       alive();
+      own?.follow(front(await desk.list())?.h);
       return `Opened ${new URL(url).hostname} in a new browser tab`;
     },
     // The best match for a song in Spotify's search.
@@ -1067,6 +1328,9 @@ function createHands({
   };
 }
 module.exports = {
+  safeFile,
+  freshFile,
+  isFile,
   presses,
   libraryRow,
   createHands,

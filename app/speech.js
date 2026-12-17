@@ -20,10 +20,42 @@ function isLoud(data) {
   for (let i = 0; i < data.length; i += 2) power += data.readInt16LE(i) ** 2;
   return power > (data.length / 2) * 380 ** 2;
 }
+// Voices hum: the same wave comes back 80 to 400 times a second. Clicks, taps
+// and rustling don't.
+function voiced(data, rate) {
+  const step = Math.max(1, Math.round(rate / 8000));
+  const n = Math.floor(data.length / 2 / step);
+  const x = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let sum = 0;
+    for (let k = 0; k < step; k++) sum += data.readInt16LE((i * step + k) * 2);
+    x[i] = sum / step;
+  }
+  const hz = rate / step;
+  for (let lag = Math.floor(hz / 400); lag <= hz / 80 && lag < n * 0.7; lag++) {
+    let both = 0,
+      a = 0,
+      b = 0;
+    for (let i = lag; i < n; i++) {
+      both += x[i] * x[i - lag];
+      a += x[i] * x[i];
+      b += x[i - lag] * x[i - lag];
+    }
+    if (both > 0.6 * Math.sqrt(a * b) && both > 0) return true;
+  }
+  return false;
+}
 class Speech {
   constructor(start, submit, prepare, rate = 24000) {
     this.rate = rate;
     this.pauseBlocks = 18;
+    // How soon Whisper starts on what was said so far, how often it may, and
+    // the longest sentence it does that for.
+    this.earlyBlocks = null;
+    this.tries = 2;
+    this.longest = 150;
+    this.checkVoice = false;
+
     this.prepare = prepare;
     this.start = start;
     this.submit = submit;
@@ -43,7 +75,11 @@ class Speech {
     this.partialRequest = null;
   }
   startPartial() {
-    if (!this.onPartial || this.parts.length < 12 || this.parts.length > 150)
+    if (
+      !this.onPartial ||
+      this.parts.length < 12 ||
+      this.parts.length > this.longest
+    )
       return;
     const controller = new AbortController();
     const request = { controller };
@@ -78,6 +114,7 @@ class Speech {
     this.parts = [];
     this.loud = 0;
     this.quiet = 0;
+    this.hum = 0;
     this.active = false;
   }
   push(bytes) {
@@ -85,10 +122,12 @@ class Speech {
     if (data.length !== this.rate / 25) return;
     const loud = isLoud(data);
     this.parts.push(data);
+    if (loud && this.checkVoice && voiced(data, this.rate)) this.hum++;
     if (!this.active) {
-      if (this.parts.length > 14) this.parts.shift();
+      if (this.parts.length > (this.checkVoice ? 22 : 14)) this.parts.shift();
       this.loud = loud ? this.loud + 1 : 0;
-      if (this.loud >= 4) {
+      if (!loud) this.hum = 0;
+      if (this.loud >= 4 && (!this.checkVoice || this.hum >= 2)) {
         const prefix = this.parts;
         this.start();
         this.parts = prefix;
@@ -108,19 +147,29 @@ class Speech {
       this.quiet = loud ? 0 : this.quiet + 1;
       // Hide the bar while waiting for the end of speech. The screenshot itself
       // is still acquired at submission so a resumed sentence gets a fresh view.
-      if (this.quiet === this.pauseBlocks - 7) {
+      if (this.quiet === (this.earlyBlocks ?? this.pauseBlocks - 7)) {
         this.prepare?.();
         // Only Whisper can start early. Keep every action, screenshot and
         // remote request behind the normal end-of-speech boundary.
         // Limit repeat work on the local server during longer dictation.
-        if (this.recognize && this.parts.length <= 150 && this.attempts < 2) {
+        if (
+          this.recognize &&
+          this.parts.length <= this.longest &&
+          this.attempts < this.tries
+        ) {
           this.attempts++;
           const controller = new AbortController();
           const clip = wave(Buffer.concat(this.parts), this.rate);
           // A timed-out clip already used the full Whisper budget. Report it
           // only if this pause ends the sentence. Other failures can retry.
           const pending = { controller };
-          pending.result = this.recognize(clip, controller.signal).catch(
+          pending.result = this.recognize(clip, controller.signal).then(
+            (text) => {
+              // Says how long to wait for more, now the words are known.
+              if (text && this.pending === pending)
+                pending.blocks = this.onEarly?.(text);
+              return text;
+            },
             (error) => {
               if (error?.cause?.name === "TimeoutError")
                 pending.timeout = error;
@@ -129,7 +178,10 @@ class Speech {
           this.pending = pending;
         }
       }
-      if (this.quiet >= this.pauseBlocks || this.parts.length >= 1500) {
+      if (
+        this.quiet >= (this.pending?.blocks ?? this.pauseBlocks) ||
+        this.parts.length >= 1500
+      ) {
         // The submitted turn now owns cancellation of the local request.
         const pending = this.pending;
         this.pending = null;
@@ -140,4 +192,4 @@ class Speech {
     }
   }
 }
-module.exports = { Speech, wave, isLoud };
+module.exports = { Speech, wave, isLoud, voiced };

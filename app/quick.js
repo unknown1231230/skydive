@@ -359,7 +359,10 @@ function quick(input) {
     };
 }
 const stopWords =
-  /^(?:stop(?: it| that)?|cancel(?: that| it)?|never ?mind|quit it|hold on)$/;
+  /^(?:(?:ok|okay|no|hey|please|skydive|wait|just|oh) )*(?:stop|cancel|never ?mind|quit it|hold on|hold up|wait|abort|enough|that's enough|thats enough|forget (?:it|about it|that))(?: (?:it|that|this|now|please|stop|wait|there|right there|everything|doing (?:that|this|it)|skydive))*$/;
+// How such a request begins. Enough to hold still until the rest is heard.
+const halting =
+  /^(?:(?:ok|okay|hey|please|skydive|oh) )*(?:stop|wait|cancel|no|hold|never ?mind|don't|dont|not that|actually|abort)\b/;
 // Someone who stops here is still talking.
 const unfinished =
   /(?:^|\s)(?:the|an?|to|and|or|of|my|your|with|for|then|into|from|because|but|if|when|whenever|on the|in the|asking|saying|telling|ask|say|tell (?:him|her|them|it))$/;
@@ -396,7 +399,7 @@ function choices(state) {
   return found.A && found.B ? found : {};
 }
 const correction =
-  /^(?:no|nope|actually|wait|instead|not that|i meant|i said|wrong)\b/;
+  /^(?:(?:oh|ok|okay|hey|skydive) )*(?:no|nope|actually|wait|instead|not that|not there|i meant|i said|wrong|stop|don't|dont|undo|go back|cancel)\b/;
 // What to take off the screen: "all", "it", or a name like "apple".
 function removal(input) {
   const text = plain(input);
@@ -425,6 +428,7 @@ module.exports = {
   windowPlan,
   plain,
   stopWords,
+  halting,
   unfinished,
   letter,
   choices,

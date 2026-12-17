@@ -335,7 +335,7 @@ function changedPixels(a, b) {
   return n;
 }
 // Wait for the first change, then for the screen to hold still.
-async function settle({ min, max }) {
+async function settle({ min, max, idle = 450 }) {
   const start = performance.now();
   const from = baseline ?? thumb();
   let last = thumb(),
@@ -348,7 +348,7 @@ async function settle({ min, max }) {
     changed ||= changedPixels(from, now) > 6;
     still = changedPixels(last, now) > 25 ? 0 : still + 1;
     last = now;
-    if (ms >= max || (ms >= min && still >= 3 && (changed || ms >= min + 450)))
+    if (ms >= max || (ms >= min && still >= 2 && (changed || ms >= min + idle)))
       return changed;
   }
 }
@@ -374,13 +374,18 @@ async function media(kind, arg, fresh = false) {
     const blob = await new Promise((resolve, reject) => {
       recorder = new MediaRecorder(display, { mimeType: "video/webm" });
       const current = recorder;
+      // One the user asked for runs on while they say other things.
+      current.lasting = typeof arg === "object";
       current.ondataavailable = (e) => parts.push(e.data);
       current.onerror = () => reject(Error("Recording failed"));
       current.onstop = () => resolve(new Blob(parts));
       current.start();
-      setTimeout(() => {
-        if (current.state === "recording") current.stop();
-      }, arg * 1000);
+      setTimeout(
+        () => {
+          if (current.state === "recording") current.stop();
+        },
+        (arg.seconds ?? arg) * 1000,
+      );
     });
     return blob.arrayBuffer();
   }
@@ -451,6 +456,9 @@ sky.on("ui", async (name, data) => {
       release();
       break;
     case "cancel":
+      if (recorder?.state === "recording" && !recorder.lasting) recorder.stop();
+      break;
+    case "stopRecording":
       if (recorder?.state === "recording") recorder.stop();
       break;
     case "media":

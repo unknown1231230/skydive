@@ -149,6 +149,14 @@
               Change account
             </button>
           </div>
+          <div id="spares" hidden>
+            <p>
+              Backup accounts. When one reaches its ChatGPT limit, Skydive goes
+              on with the next.
+            </p>
+            <ul id="spareList"></ul>
+            <button id="addSpare" type="button">Add backup account</button>
+          </div>
           <div id="chatVoice" hidden>
             <label class="row"
               >Use local Whisper for voice<input
@@ -263,7 +271,15 @@
         </section>
         <section id="optionsPage" hidden>
           <div class="row">
-            <label>Show Opensky</label><kbd id="shortcut"></kbd>
+            <label>Show Opensky</label
+            ><button
+              type="button"
+              class="keys"
+              id="shortcutButton"
+              title="Click, then press new keys"
+            >
+              <kbd id="shortcut"></kbd>
+            </button>
           </div>
           <label class="row" for="startAtLogin"
             >Start Opensky at login<input

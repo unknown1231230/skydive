@@ -371,6 +371,7 @@ async function loadProvider(login = false, detect = false, refresh = false) {
   $("fallback").hidden = true;
   $("login").hidden = true;
   $("otherAccount").hidden = true;
+  $("spares").hidden = true;
   $("account").textContent = login
     ? tr("Finish signing in in your browser…")
     : tr("Checking ChatGPT…");
@@ -520,6 +521,7 @@ async function loadProvider(login = false, detect = false, refresh = false) {
     const who = list.length && (await sky.invoke("accountName"));
     if (ticket !== generation) return;
     if (who) $("account").textContent = who;
+    if (list.length) await showSpares();
     if (!list.length) {
       $("modelList").replaceChildren(new Option(tr("No available models"), ""));
       return;
@@ -538,6 +540,59 @@ $("rescan").onclick = () =>
 $("localGuide").onclick = () =>
   sky.invoke("localGuide").catch((e) => warning(message(e)));
 $("login").onclick = () => loadProvider(true);
+// Backup accounts, for when one reaches its ChatGPT limit.
+async function showSpares() {
+  const all = await sky.invoke("accounts").catch(() => []);
+  const time = (t) =>
+    new Date(t).toLocaleString([], {
+      ...(t - Date.now() > 20 * 3600000 && { weekday: "short" }),
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  const rows = all
+    .filter((a) => !a.main)
+    .map((a) => {
+      const row = document.createElement("li");
+      row.className = "row";
+      const name = document.createElement("span");
+      name.textContent =
+        (a.email || tr("Backup account")) +
+        (a.using
+          ? " · " + tr("in use")
+          : a.freeAt
+            ? " · " + tr("used up until") + " " + time(a.freeAt)
+            : "");
+      const drop = document.createElement("button");
+      drop.type = "button";
+      drop.textContent = tr("Remove");
+      drop.onclick = async () => {
+        drop.disabled = true;
+        await sky
+          .invoke("dropAccount", a.folder)
+          .catch((e) => warning(message(e)));
+        showSpares();
+      };
+      row.append(name, drop);
+      return row;
+    });
+  // The line above is the main account, which Change account replaces.
+  const main = all.find((a) => a.main);
+  if (main?.email && rows.length)
+    $("account").textContent =
+      main.email +
+      (main.freeAt && !main.using
+        ? " · " + tr("used up until") + " " + time(main.freeAt)
+        : "");
+  $("spareList").replaceChildren(...rows);
+  $("spareList").hidden = !rows.length;
+  $("spares").hidden = false;
+}
+$("addSpare").onclick = async () => {
+  $("addSpare").disabled = true;
+  await sky.invoke("addAccount").catch((e) => warning(message(e)));
+  $("addSpare").disabled = false;
+  showSpares();
+};
 $("otherAccount").onclick = async () => {
   $("otherAccount").disabled = true;
   await sky.invoke("changeAccount").catch((e) => warning(message(e)));
@@ -855,6 +910,42 @@ $("pointerMode").onchange = async () => {
   } finally {
     select.disabled = false;
   }
+};
+// Click the keys, then press the new ones. Escape or clicking away keeps them.
+$("shortcutButton").onclick = () => {
+  const box = $("shortcut");
+  const button = $("shortcutButton");
+  if (button.dataset.waiting) return;
+  button.dataset.waiting = "1";
+  box.textContent = "Press new keys…";
+  const end = (text, after) => {
+    delete button.dataset.waiting;
+    removeEventListener("keydown", pressed, true);
+    button.onblur = null;
+    box.textContent = text;
+    if (after) setTimeout(() => (box.textContent = prefs.shortcut), 2600);
+  };
+  async function pressed(e) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key === "Escape") return end(prefs.shortcut);
+    if (/^(?:Control|Alt|Shift|Meta)$/.test(e.key)) return;
+    const key = e.code.replace(/^(?:Key|Digit)(?=.$)/, "");
+    const keys = [
+      e.ctrlKey && "Control",
+      e.altKey && "Alt",
+      e.shiftKey && "Shift",
+      key,
+    ].filter(Boolean);
+    try {
+      prefs.shortcut = await sky.invoke("setShortcut", keys.join("+"));
+      end(prefs.shortcut);
+    } catch (error) {
+      end(String(error.message).replace(/^Error invoking.*?Error: /, ""), true);
+    }
+  }
+  addEventListener("keydown", pressed, true);
+  button.onblur = () => end(prefs.shortcut);
 };
 $("startAtLogin").onchange = async () => {
   const toggle = $("startAtLogin");

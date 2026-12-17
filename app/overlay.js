@@ -1,5 +1,27 @@
 sky.on("clear", () => document.body.replaceChildren());
+// Our own pointer: a small blue petal whose tip is the exact place. It glides
+// there, and gives a short pulse when it clicks.
+let petal;
+function movePointer({ x, y, how, gone }) {
+  if (gone) return petal?.classList.add("gone");
+  if (!petal?.isConnected) {
+    petal = document.createElement("div");
+    petal.className = "petal first";
+    petal.append(document.createElement("i"), document.createElement("b"));
+    document.body.append(petal);
+  }
+  petal.classList.remove("gone");
+  petal.style.transform = `translate(${x}px, ${y}px)`;
+  // The first time it appears in place, it doesn't fly in from the corner.
+  void petal.offsetWidth;
+  petal.classList.remove("first", "press");
+  if (how === "click") {
+    void petal.offsetWidth;
+    petal.classList.add("press");
+  }
+}
 sky.on("mark", (s) => {
+  if (s.action === "pointer") return movePointer(s);
   if (s.action === "numbers") {
     document.body.replaceChildren(
       ...s.points.map(({ x, y }, i) => {

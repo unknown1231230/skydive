@@ -189,6 +189,26 @@ public static class Desk {
     Icons.Set(index.ToArray(), left.ToArray(), top.ToArray(), mode == "grid" ? info[3] & 4 : mode == "free" ? 0 : int.Parse(mode));
     return IconList();
   }
+  // Names at a point, from the control up to what holds it.
+  public static string At(double x, double y) {
+    SetThreadDpiAwarenessContext(new IntPtr(-4)); var b = new StringBuilder("["); var e = AutomationElement.FromPoint(new System.Windows.Point(x, y)); var up = TreeWalker.ControlViewWalker;
+    for (int i = 0; i < 5 && e != null; i++) { string n = (e.Current.Name ?? "").Trim(); if (i > 0) b.Append(','); b.Append(Q(n.Length > 90 ? n.Substring(0, 90) : n)); e = up.GetParent(e); }
+    return b.Append("]").ToString();
+  }
+  // The words of a page or document, also the part that is scrolled away.
+  public static string Words(string id, int max) {
+    var h = new IntPtr(long.Parse(id)); if (h == IntPtr.Zero || !IsWindow(h)) h = GetForegroundWindow();
+    var root = AutomationElement.FromHandle(h); string best = ""; bool page = false;
+    var kinds = new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+    int seen = 0;
+    foreach (AutomationElement e in root.FindAll(TreeScope.Descendants, new AndCondition(kinds, new PropertyCondition(AutomationElement.IsOffscreenProperty, false), new PropertyCondition(AutomationElement.IsPasswordProperty, false)))) {
+      if (++seen > 12) break; object t; if (!e.TryGetCurrentPattern(TextPattern.Pattern, out t)) continue;
+      // A page comes before any box around it, like the address bar.
+      bool doc = e.Current.ControlType == ControlType.Document; if (page && !doc) continue; if (doc && !page) { page = true; best = ""; }
+      try { string s = ((TextPattern)t).DocumentRange.GetText(max); if (s.Length > best.Length) best = s; } catch { }
+    }
+    return Q(best);
+  }
   // Same as clicking the X.
   public static string Shut(string[] ids) {
     foreach (var id in ids) { var h = new IntPtr(long.Parse(id)); if (IsWindow(h)) PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
@@ -251,6 +271,8 @@ while ($null -ne ($line = $in.ReadLine())) {
   $q = ConvertFrom-Json -InputObject $line; $v = 'null'
   try {
     if ($q.op -eq 'list') { $v = [Desk]::List($q.self, 0) }
+    elseif ($q.op -eq 'at') { $v = [Desk]::At($q.x, $q.y) }
+    elseif ($q.op -eq 'read') { $v = [Desk]::Words($q.window, 60000) }
     elseif ($q.op -eq 'focus') { $v = [Desk]::Focus($q.window) }
     elseif ($q.op -eq 'show') { $v = [Desk]::Show($q.window, $q.how) }
     elseif ($q.op -eq 'shut') { $v = [Desk]::Shut(@($q.windows)) }

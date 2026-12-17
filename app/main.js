@@ -124,7 +124,10 @@ async function account(login, home, open = (url) => shell.openExternal(url)) {
       const { account: who } = await client.request("account/read", {
         refreshToken: false,
       });
-      if (!home) accountName = who?.email || "";
+      if (!home) {
+        accountName = who?.email || "";
+        own?.remember(accountName);
+      }
       return codexModels((await client.request("model/list")).data);
     };
     if (await client.account()) return await list();
@@ -166,26 +169,50 @@ async function account(login, home, open = (url) => shell.openExternal(url)) {
     if (auth === client) auth = null;
   }
 }
+// The email of a sign-in, without starting one.
+async function emailOf(home) {
+  const client = new Server([], home);
+  try {
+    if (!(await client.account())) return "";
+    const { account: who } = await client.request("account/read", {
+      refreshToken: false,
+    });
+    return who?.email || "";
+  } catch {
+    return "";
+  } finally {
+    client.close();
+  }
+}
 // Give Skydive a ChatGPT account of its own. The ChatGPT app keeps its own.
 let own;
 let trayMenu = () => {};
-async function changeAccount() {
+// spare: one more account to go on with when the others reach their limit.
+async function changeAccount(spare = false) {
   const { dialog, clipboard } = require("electron");
   // In front of the bar, which stays on top of everything else.
   const over = bar?.isVisible() ? bar : undefined;
+  // So the main account can't become its own backup.
+  const main =
+    spare && (own.read().email || emailOf(own.mainHome()).catch(() => ""));
   const { response } = await dialog.showMessageBox(over, {
     type: "info",
     title: "Skydive",
-    message: "Use a different ChatGPT account for Skydive",
+    message: spare
+      ? "Add a backup ChatGPT account"
+      : "Use a different ChatGPT account for Skydive",
     detail:
-      "You sign in on ChatGPT's own page in your browser. Only Skydive changes. The ChatGPT app stays signed in as it is.\n\nIf your browser is already signed in to the other account, choose Copy link and paste it into a private window, so that you can pick the right account.",
+      (spare
+        ? "When an account reaches its ChatGPT limit, Skydive goes on with the next one, and goes back once the first is free again. You sign in on ChatGPT's own page in your browser."
+        : "You sign in on ChatGPT's own page in your browser. Only Skydive changes. The ChatGPT app stays signed in as it is. Backup accounts stay.") +
+      "\n\nIf your browser is already signed in to another account, choose Copy link and paste it into a private window, so that you can pick the right account.",
     buttons: ["Open sign-in page", "Copy link", "Cancel"],
     cancelId: 2,
   });
   if (response === 2) return;
-  stop();
+  if (!spare) stop();
   try {
-    const who = await own.change((home) =>
+    const signIn = (home) =>
       account(true, home, async (url) => {
         if (response === 0) return shell.openExternal(url);
         clipboard.writeText(url);
@@ -196,20 +223,26 @@ async function changeAccount() {
           message: "Link copied",
           detail: "Paste it into a private window within 10 minutes.",
         });
-      }),
-    );
-    stop();
+      });
+    const who = spare
+      ? await own.add(signIn, (await main) || "")
+      : await own.change(signIn);
+    if (!spare) stop();
     await dialog.showMessageBox(over, {
       type: "info",
       title: "Skydive",
-      message: "Skydive now uses " + (who?.email || "the other account"),
-      detail: "The ChatGPT app was not changed.",
+      message: spare
+        ? "Added " + (who?.email || "the account") + " as a backup"
+        : "Skydive now uses " + (who?.email || "the other account"),
+      detail: spare
+        ? "Skydive goes on with it when the others reach their ChatGPT limit."
+        : "The ChatGPT app was not changed.",
     });
   } catch (e) {
     await dialog.showMessageBox(over, {
       type: "warning",
       title: "Skydive",
-      message: "The account was not changed",
+      message: spare ? "No account was added" : "The account was not changed",
       detail: e.message || "Sign-in did not finish.",
     });
   }
@@ -222,6 +255,23 @@ function setupHandler(name, fn) {
 setupHandler("account", (_, login) => account(login));
 setupHandler("accountName", () => accountName);
 setupHandler("changeAccount", () => changeAccount());
+setupHandler("addAccount", () => changeAccount(true));
+setupHandler("accounts", () => {
+  const now = own.current.folder;
+  return own.all.map((a) => ({
+    folder: a.folder,
+    email: a.email || (a.folder === now ? accountName : ""),
+    main: !!a.main,
+    using: a.folder === now,
+    freeAt: own.free(a) ? 0 : own.out.get(a.folder),
+  }));
+});
+setupHandler("dropAccount", (_, folder) => {
+  const using = own.current.folder === folder;
+  own.drop(String(folder));
+  if (using) stop();
+  trayMenu();
+});
 const shortcuts = new LocalCommands();
 // Keep overlay bounds and input transparency under XWayland. Hyprland handles
 // actual input and capture, including native Wayland clients.
@@ -378,6 +428,28 @@ setupHandler("pointerMode", (_, mode) => {
   const next = { ...config, pointerMode: mode };
   fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
   config = next;
+});
+// Keys that show Skydive. Letters need two keys held with them, so copy and
+// paste stay what they are.
+let bindShortcut;
+let shortcutKeys;
+const goodShortcut = (keys) =>
+  /^(?:(?:Control|Alt|Shift)\+){1,3}(?:Space|F\d{1,2})$|^(?:(?:Control|Alt|Shift)\+){2,3}[A-Z0-9]$|^F(?:[6-9]|1\d|2[0-4])$/.test(
+    keys || "",
+  )
+    ? keys
+    : undefined;
+setupHandler("setShortcut", (_, keys) => {
+  if (!bindShortcut || driver.gnome) throw Error("That can't be changed here.");
+  if (!goodShortcut(keys))
+    throw Error("Use Space or an F key, or a letter with two keys held.");
+  const now = bindShortcut(keys);
+  if (shortcutKeys !== keys)
+    throw Error("Another program already uses those keys.");
+  const next = { ...config, shortcut: keys };
+  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  config = next;
+  return now;
 });
 setupHandler("startAtLogin", (_, enabled) => {
   if (typeof enabled !== "boolean") throw Error("Choose on or off.");
@@ -561,13 +633,50 @@ async function release() {
   bar.blur();
   if (previous) driver.focus?.(previous);
 }
+// Twice within a second stops the task, and once more ends everything. On
+// Windows it only looks at the key, so Escape still works in every program.
+const ownEscape = { at: 0 };
+const { escapeTaps } = require("./own-mouse");
+function followEscape() {
+  if (ownEscape.timer) return;
+  const { key } = require("./own-mouse").connect();
+  let was = key(27).down;
+  let taps = [];
+  ownEscape.timer = setInterval(() => {
+    if (!busy && !voice) return leaveEscape();
+    const { down: is, tapped } = key(27);
+    const tap = !was && (is || tapped) && Date.now() - ownEscape.at > 250;
+    was = is;
+    if (!tap) return;
+    const what = escapeTaps(taps, Date.now(), !!live?.turn);
+    taps = what.taps;
+    if (what.pause) live.pause();
+    if (what.end) {
+      stop();
+      bar.hide();
+    }
+  }, 25);
+}
+function leaveEscape() {
+  clearInterval(ownEscape.timer);
+  ownEscape.timer = null;
+}
 function watchEscape() {
+  if (process.platform === "win32" && live?.pause) return followEscape();
   if (!globalShortcut.isRegistered("Escape"))
     globalShortcut.register("Escape", () => {
       const now = Date.now();
       if (now - escapeTime < 1000) {
         stop();
         bar.hide();
+      } else if (voice && busy && live?.pause) {
+        // Once stops the task and keeps listening. Twice ends everything.
+        live.pause();
+        watchEscape();
+        clearTimeout(escapeTimer);
+        escapeTimer = setTimeout(() => {
+          if (!busy && !numbers.active) globalShortcut.unregister("Escape");
+        }, 1050);
       } else {
         stop();
         watchEscape();
@@ -621,6 +730,7 @@ function stop(message = "") {
   // Release the OCR pool with the session; a new one is built on demand.
   closeLabelWorker();
   voice = busy = false;
+  leaveEscape();
   hideFromCapture(false);
   visibility?.restore();
   tray?.setToolTip("Skydive");
@@ -648,16 +758,19 @@ function finish(message) {
   busy = false;
   status(message);
   ui("busy", false);
+  // Other apps need Escape too. Only take it while something is running.
+  if (!numbers.active) globalShortcut.unregister("Escape");
   if (!voice) {
-    if (!numbers.active) globalShortcut.unregister("Escape");
     ui("release");
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
       live?.close();
       live = null;
-    }, 90000);
+    }, 600000);
   }
 }
+// What was said and done, for as long as Skydive is open. Never on disk.
+const memory = {};
 // Only monitor physical input while a model is deciding what to do.
 const cursor = () =>
   compositor ? driver.cursor() : screen.getCursorScreenPoint();
@@ -715,7 +828,7 @@ async function capture() {
   if (img.isEmpty()) throw Error("No screen image from the desktop.");
   return img;
 }
-async function media(kind, arg) {
+async function media(kind, arg, limit = 25000) {
   if (driver.gnome && kind === "record") shared();
   if (compositor && kind !== "record") {
     let img = await capture();
@@ -740,7 +853,7 @@ async function media(kind, arg) {
     const id = ++requestId;
     const timer = setTimeout(
       () => requests.get(id)?.(null, "Screen capture timed out."),
-      25000,
+      limit,
     );
     requests.set(id, (value, error) => {
       clearTimeout(timer);
@@ -750,6 +863,39 @@ async function media(kind, arg) {
     });
     ui("media", { id, kind, arg, fresh: driver.gnome && kind === "record" });
   });
+}
+// Skydive's own pointer, so the person keeps theirs.
+let pointerTimer;
+let ownOne;
+function ownMouse() {
+  if (process.platform !== "win32") return;
+  const { OwnMouse, connect } = require("./own-mouse");
+  return (ownOne ??= new OwnMouse({
+    win: connect(),
+    real: driver,
+    cursor: () => screen.dipToScreenPoint(screen.getCursorScreenPoint()),
+    show: showPointer,
+  }));
+}
+function showPointer(p, action) {
+  if (!overlay || overlay.isDestroyed()) return;
+  const at = screen.screenToDipPoint(p);
+  const b = primary().bounds;
+  if (!overlay.isVisible()) {
+    overlay.setBounds(b);
+    overlay.showInactive();
+  }
+  overlay.webContents.send("mark", {
+    action: "pointer",
+    how: action,
+    x: at.x - b.x,
+    y: at.y - b.y,
+  });
+  clearTimeout(pointerTimer);
+  pointerTimer = setTimeout(() => {
+    if (overlay && !overlay.isDestroyed())
+      overlay.webContents.send("mark", { action: "pointer", gone: true });
+  }, 2500);
 }
 function mark(s) {
   if (!overlay || overlay.isDestroyed()) return;
@@ -1076,6 +1222,8 @@ function connect() {
     deepseek: DeepSeek,
     custom: CustomGateway,
   }[mode];
+  // A new conversation starts with the first account that has use left.
+  if (mode === "chatgpt") own?.choose();
   let settled;
   function prepare() {
     if (process.platform === "win32") {
@@ -1119,6 +1267,20 @@ function connect() {
       if (command !== undefined) return navigate(command);
       numbers.clear();
     },
+    memory,
+    prewarm: true,
+    // Backup accounts, for when this one reaches its ChatGPT limit.
+    accounts: {
+      spent: (until) => {
+        const next = own.spent(until);
+        trayMenu();
+        return next;
+      },
+      count: () => own.all.length,
+      freeAt: () => own.freeAt(),
+    },
+    // Ends listening, and says so.
+    sleep: () => stop("Not listening. Press the microphone to start again."),
     hands:
       !linux &&
       createHands({
@@ -1128,10 +1290,30 @@ function connect() {
         clipboard: require("electron").clipboard,
         media,
         openExternal: (url) => shell.openExternal(url),
+        openPath: (file) => shell.openPath(file),
+        documents: () => app.getPath("documents"),
+        stopRecording: () => ui("stopRecording"),
+        ownEscape,
+        record: async (seconds) => {
+          const data = await media(
+            "record",
+            { seconds },
+            seconds * 1000 + 25000,
+          );
+          const file = path.join(
+            app.getPath("videos"),
+            "Skydive " +
+              new Date().toLocaleString("sv").replace(/:/g, ".") +
+              ".webm",
+          );
+          await fs.promises.writeFile(file, Buffer.from(data));
+          return file;
+        },
         park: (point) => visibility.park(point),
         label: mark,
         board,
         ours: () => bar.isFocused() || (!mac && !driver.active()),
+        own: ownMouse(),
       }),
     act: (steps, localOnly) =>
       act(steps, !!localOnly && !steps.some((s) => needsReview(s))),
@@ -1371,7 +1553,7 @@ ipcMain.on("warm", () => {
         candidate.close();
         live = null;
       }
-    }, 90000);
+    }, 600000);
   } catch (e) {
     if (/Codex CLI/.test(e.message)) ui("reconnect");
   }
@@ -1682,6 +1864,8 @@ else
       ...primary().bounds,
     });
     overlay.setIgnoreMouseEvents(true);
+    // It must not cover what the model is looking at.
+    if (process.platform === "win32") overlay.setContentProtection(true);
     bar = windowFor("bar", {
       ...compact,
       ...(mac ? { type: "panel" } : type),
@@ -1704,14 +1888,23 @@ else
     };
     // XWayland only sees keys while one of its own windows has focus, so a
     // shortcut registered here would look set up and then do nothing.
+    bindShortcut = (keys) => {
+      const taken = shortcutKeys;
+      if (taken) globalShortcut.unregister(taken);
+      for (const one of [keys, taken, "Control+Space", "Alt+Space"])
+        if (one && globalShortcut.register(one, toggle)) {
+          shortcutKeys = one;
+          return (shortcut = one
+            .replace(/CommandOrControl|Control/, "Ctrl")
+            .replaceAll("+", " + "));
+        }
+      shortcutKeys = null;
+      return (shortcut = tr("Tray only"));
+    };
     shortcut =
       driver.gnome || waylandOnly
         ? tr("Tray only")
-        : globalShortcut.register("Control+Space", toggle)
-          ? "Ctrl + Space"
-          : globalShortcut.register("Alt+Space", toggle)
-            ? "Alt + Space"
-            : tr("Tray only");
+        : bindShortcut(goodShortcut(config.shortcut));
     tray = new Tray(
       nativeImage
         .createFromPath(path.join(__dirname, "../assets/skydive-tray.png"))
@@ -1734,6 +1927,11 @@ else
             label: "Use a different ChatGPT account…",
             visible: !linux,
             click: () => changeAccount(),
+          },
+          {
+            label: "Add a backup ChatGPT account…",
+            visible: !linux,
+            click: () => changeAccount(true),
           },
           {
             label: "Use the ChatGPT app's account again",

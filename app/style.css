@@ -256,6 +256,14 @@ header {
   font-weight: 650;
   letter-spacing: -0.6px;
 }
+.keys {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
 kbd {
   font: 12px system-ui;
   letter-spacing: 0;
@@ -492,6 +500,22 @@ nav [aria-pressed="true"] {
   flex-shrink: 0;
 }
 #localPanel .row {
+  gap: 12px;
+}
+#spares {
+  font-size: 12px;
+  margin-top: 7px;
+}
+#spares p {
+  margin: 0 0 4px;
+}
+#spareList {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+}
+#spareList .row {
+  justify-content: space-between;
   gap: 12px;
 }
 #localPanel,

@@ -407,12 +407,12 @@ test("on top means in front, and the apple isn't a window", () => {
 });
 test("dragging holds the button the whole way and always lets go", async () => {
   const { hands, events } = mover(spotify());
-  await hands.drag({ x: 100, y: 100 }, { x: 900, y: 500 }, () => {});
+  await hands.drag([{ x: 100, y: 100 }, { x: 900, y: 500 }], () => {});
   assert.deepEqual(events[0], ["down", 100, 100]);
   assert.deepEqual(events.at(-1), ["up", 900, 500]);
   assert.ok(events.length > 14);
   await assert.rejects(
-    hands.drag({ x: 5, y: 5 }, { x: 6, y: 5 }, () => {}),
+    hands.drag([{ x: 5, y: 5 }, { x: 6, y: 5 }], () => {}),
     /same/,
   );
 });

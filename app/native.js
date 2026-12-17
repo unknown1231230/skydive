@@ -166,6 +166,7 @@ function windows() {
   return {
     active,
     focus,
+
     typing: () => windowsTyping(held),
     enterHeld: () => held(13) < 0,
     waitForApprovalRelease: (options) => waitForApprovalRelease(held, options),
@@ -176,7 +177,24 @@ function windows() {
           "Windows blocks the mouse there. That window probably runs as administrator, like Task Manager. Use close or run instead.",
         );
     },
-    button: (_, down) => mouse(down ? 2 : 4, 0, 0, 0, 0),
+    button: (_, down, button) =>
+      mouse(
+        button === "right"
+          ? down
+            ? 8
+            : 16
+          : button === "middle"
+            ? down
+              ? 32
+              : 64
+            : down
+              ? 2
+              : 4,
+        0,
+        0,
+        0,
+        0,
+      ),
     dragTo: (p) => {
       if (!move(p.x, p.y))
         throw Error(
@@ -184,7 +202,7 @@ function windows() {
         );
     },
     click(p, button, count) {
-      const flag = button === "right" ? 8 : 2;
+      const flag = button === "right" ? 8 : button === "middle" ? 32 : 2;
       for (let i = 0; i < count; i++) {
         mouse(flag, 0, 0, 0, 0);
         mouse(flag * 2, 0, 0, 0, 0);
@@ -199,6 +217,32 @@ function windows() {
   };
 }
 const driver = mac ? quartz() : windows();
+// Keeps ctrl, shift or alt down while something else happens.
+driver.hold = async (names, act, any) => {
+  const down = [];
+  try {
+    for (const name of names) {
+      const k = normalizeShortcut(name);
+      if (!keys[k] || (!any && !/^(?:primary|ctrl|shift|alt|meta)$/.test(k)))
+        throw Error(`${name} can't be held. Use ctrl, shift or alt.`);
+      driver.key(keys[k][mac ? 0 : 1], true, 0);
+      down.unshift(k);
+    }
+    return await act();
+  } finally {
+    for (const k of down) driver.key(keys[k][mac ? 0 : 1], false, 0);
+  }
+};
+// A key and what is held with it, as Windows numbers. Nothing for keys that
+// aren't meant for one window, like volume and the Windows key.
+driver.chord = (value) => {
+  const held = normalizeShortcut(value).split("+");
+  const code = keys[held.pop()]?.[1];
+  const names = held.map((k) => (k === "primary" ? "ctrl" : k));
+  if (!code || (code >= 0xa6 && code <= 0xb7) || code === 91) return;
+  if (names.some((k) => !/^(?:ctrl|shift|alt)$/.test(k))) return;
+  return { names, code };
+};
 driver.press = (value) => {
   const chord = normalizeShortcut(value).split("+");
   const modifiers = {

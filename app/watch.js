@@ -27,8 +27,8 @@ function begun(said, before) {
 const longest = 60 * 60 * 1000;
 
 class Watcher {
-  constructor({ server, model, sheet, happened, ended }) {
-    Object.assign(this, { server, model, sheet, happened, ended });
+  constructor({ server, model, sheet, happened, ended, spent }) {
+    Object.assign(this, { server, model, sheet, happened, ended, spent });
   }
   start(wanted) {
     this.stop();
@@ -66,13 +66,24 @@ class Watcher {
         before = undefined;
         continue;
       }
-      if (turns >= 8) {
+      if (turns >= 8 || this.slow) {
+        this.slow = false;
         thread = await this.thread();
         turns = 0;
       }
       turns++;
       const began = Date.now();
-      const said = await this.ask(thread, url, job);
+      let said;
+      try {
+        said = await this.ask(thread, url, job);
+      } catch (e) {
+        // The account reached its limit. Watch on with the next one.
+        if (this.job === job && (await this.spent?.(e))) {
+          this.slow = true;
+          continue;
+        }
+        throw e;
+      }
       if (this.job !== job) return;
       const found = begun(said, before);
       const more = found.length;
@@ -101,10 +112,19 @@ class Watcher {
       const done = (value, error) => {
         clearTimeout(timer);
         this.release = this.turn = null;
-        if (error) reject(Error(error));
+        if (error)
+          reject(
+            Object.assign(Error(error.message || error), {
+              codexErrorInfo: error.codexErrorInfo,
+            }),
+          );
         else resolve(value);
       };
-      const timer = setTimeout(() => done(""), 15000);
+      const timer = setTimeout(() => {
+        // Still busy with this one, so the next picture needs a new thread.
+        this.slow = true;
+        done("");
+      }, 15000);
       this.release = () => done("");
       this.turn = { threadId, done, said: "" };
       this.server
@@ -133,7 +153,9 @@ class Watcher {
     if (method === "turn/completed")
       turn.done(
         turn.said,
-        p.turn?.status === "failed" ? p.turn.error?.message : undefined,
+        p.turn?.status === "failed"
+          ? p.turn.error || "ChatGPT stopped."
+          : undefined,
       );
     return true;
   }

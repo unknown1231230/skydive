@@ -90,7 +90,8 @@ class Desk {
           done(null);
           if (this.child === child) this.close();
         },
-        timeout + (fresh ? 6000 : 0),
+        // Reading a long page holds up what comes after it.
+        timeout + (fresh ? 6000 : 0) + (this.reading ? 6000 : 0),
       );
       this.pending.set(id, done);
       child.stdin.write(
@@ -100,6 +101,21 @@ class Desk {
   }
   list() {
     return this.run("list");
+  }
+  // The names at a point, from the control up to what it is in. Much quicker
+  // than reading every window again.
+  at(p) {
+    return mac ? null : this.run("at", { x: p.x, y: p.y });
+  }
+  // All words in the window that is in use, also what is scrolled out of sight.
+  async read(window = 0) {
+    if (mac) return null;
+    this.reading = (this.reading || 0) + 1;
+    try {
+      return await this.run("read", { window: String(window) }, 6000);
+    } finally {
+      this.reading--;
+    }
   }
   focus(window) {
     return this.run("focus", { window });

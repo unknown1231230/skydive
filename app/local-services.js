@@ -200,11 +200,25 @@ function timeoutError(error, signal, ms, text, tr) {
     cause: error,
   });
 }
+// Whisper repeats its hint when there is nothing to hear.
+function echoed(hint, text) {
+  const bare = (s) =>
+    s
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+  const said = bare(text);
+  return (
+    !!said &&
+    (bare(hint) === said ||
+      ((text.match(/,/g) || []).length >= 2 && bare(hint).includes(said)))
+  );
+}
 const whisperTimeout = 30000;
 // 16 kHz, 16-bit mono. Whisper sees 50 steps a second, 1500 at most.
 const audioWindow = (bytes) =>
   Math.min(1500, Math.max(512, Math.ceil((bytes - 44) / 640) + 128));
-async function transcribe(wav, request, signal, language, tr) {
+async function transcribe(wav, request, signal, language, tr, names = []) {
   const token = whisperLanguage(language);
   if (!token)
     throw Error(
@@ -217,7 +231,10 @@ async function transcribe(wav, request, signal, language, tr) {
   form.append("temperature", "0");
   form.append("language", token);
   form.append("translate", "false");
-  const hint = vocabulary[token];
+  // What is on screen now is what people talk about.
+  const hint =
+    vocabulary[token] &&
+    vocabulary[token] + (names.length ? ` ${names.join(", ")}.` : "");
   if (hint) form.append("prompt", hint);
   // The bundled model runs without a big graphics card. Looking only at the
   // part that has speech makes a short command about three times faster.
@@ -257,11 +274,14 @@ async function transcribe(wav, request, signal, language, tr) {
   const text = data?.text;
   if (typeof text !== "string") throw Error("Missing local transcript.");
   const trimmed = text
+    // Sounds it describes instead of words: *music*, [BLANK_AUDIO], (sighs).
+    .replace(/\*[^*]*\*|\[[^\]]*\]|\([^)]*\)|♪[^♪]*♪?/g, " ")
+    .replace(/\s+/g, " ")
     .trim()
     .replace(/[.!?。]+$/u, "")
     .trim();
-  if (hint && hint.replace(/[.。]+$/u, "") === trimmed) return "";
-  return /^(?:\[.*\]|\(.*\)|♪.*|you|thank you|thanks for watching)$/i.test(
+  if (hint && echoed(hint, trimmed)) return "";
+  return /^(?:|[^\p{L}\p{N}]+|you|thank you|(?:thanks|thank you)(?: so much)? for watching|(?:please )?(?:like and )?subscribe|bye(?:[ -]bye)?|subtitles? by .*)$/iu.test(
     trimmed,
   )
     ? ""

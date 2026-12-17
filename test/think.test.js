@@ -340,11 +340,11 @@ test("the second half of a sentence joins the first", async () => {
   await say("Remind me to water the plants");
   await say("on Sunday");
   assert.equal(asked.at(-1), "Remind me to water the plants on Sunday");
-  // Once something is being done, the next request waits its turn.
+  // Once something is being done, the rest is added to it.
   pilot.turn.rounds = 1;
   await say("Open Spotify");
   assert.equal(asked.length, 2);
-  assert.equal(pilot.queued, "Open Spotify");
+  assert.deepEqual(pilot.turn.said, ["Open Spotify"]);
   pilot.close();
 });
 test("shortcuts work however they are written", () => {

@@ -23,6 +23,58 @@
         box-shadow: 0 0 0 2px #fff9;
         background: #46a9ff18;
       }
+      .petal {
+        left: 0;
+        top: 0;
+        width: 0;
+        height: 0;
+        z-index: 9;
+        transition:
+          transform 0.12s cubic-bezier(0.2, 0.8, 0.3, 1),
+          opacity 0.25s;
+      }
+      .petal.first {
+        transition: none;
+      }
+      .petal.gone {
+        opacity: 0;
+      }
+      /* One round petal, turned so its only corner points at the target. */
+      .petal b {
+        position: absolute;
+        left: 2px;
+        top: 2px;
+        width: 22px;
+        height: 22px;
+        box-sizing: border-box;
+        border: 2px solid #fff;
+        border-radius: 3px 55% 55% 55%;
+        background: linear-gradient(135deg, #39d0ff, #1b6bff);
+        box-shadow: 0 2px 8px #0a2a6688;
+      }
+      .petal i {
+        position: absolute;
+        left: -18px;
+        top: -18px;
+        width: 36px;
+        height: 36px;
+        border: 3px solid #39b6ff;
+        border-radius: 50%;
+        opacity: 0;
+      }
+      .petal.press i {
+        animation: press 0.38s ease-out;
+      }
+      @keyframes press {
+        from {
+          opacity: 0.9;
+          transform: scale(0.25);
+        }
+        to {
+          opacity: 0;
+          transform: scale(1);
+        }
+      }
       /* A level line is thinner than its stroke. */
       .line svg {
         overflow: visible;
