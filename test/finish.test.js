@@ -57,10 +57,11 @@ test("a question that pops up means it hasn't happened", () => {
   assert.match(p.changes(before, asks), /New on screen: "Leave", "Cancel"/);
 });
 test("saying an app is closed is checked", async () => {
+  const app = process.platform === "darwin" ? "Google Chrome" : "chrome";
   const p = pilot();
   p.desk = {
     list: async () => ({
-      windows: [{ app: "chrome", title: "Page", box: [0, 0, 900, 900] }],
+      windows: [{ app, title: "Page", box: [0, 0, 900, 900] }],
     }),
   };
   assert.match(await p.stillOpen("Closed Chrome."), /still open/);
