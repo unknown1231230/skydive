@@ -57,9 +57,9 @@ const media = [
   ],
 ];
 const before =
-  /^(?:uh+|um+|hey|okay|ok|so|yo|alright|now|please|just|open ?sky|sky ?dive|can you|could you|will you|would you|i want you to|i need you to|go ahead and|let's|lets) /;
+  /^(?:uh+|um+|hey|okay|ok|so|yo|alright|now|please|just|hurry(?: up)?(?: and)?|quick(?:ly)?|open ?sky|sky ?dive|can you|could you|will you|would you|i want you to|i need you to|go ahead and|let's|lets) /;
 const after =
-  / (?:please|for me|thanks|thank you|now|right now|real quick|quickly)$/;
+  / (?:please|for me|thanks|thank you|now|right now|real quick|quickly|hurry(?: up)?|fast|faster|asap|right away|immediately|already|come on)$/;
 function plain(input) {
   let text = input
     .trim()
@@ -69,6 +69,8 @@ function plain(input) {
     .replace(/\s+/g, " ");
   while (before.test(text)) text = text.replace(before, "");
   while (after.test(text)) text = text.replace(after, "");
+  // "Play, play" or "pause pause pause": said again, not a song name.
+  text = text.replace(/^([a-z]+)(?: \1)+$/, "$1");
   return text;
 }
 const verb =

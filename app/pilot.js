@@ -77,9 +77,20 @@ function describe(desk, image, bounds) {
           ? 2
           : 1;
   const rows = [...(desk?.items || [])].sort((a, b) => order(b) - order(a));
+  // Behind the front window only what can be seen. Every control of a busy
+  // app behind it made each round slower.
+  const [fl, ft, fr, fb] = desk?.windows[front]?.box || [];
+  const cover = fr > fl && { x: fl, y: ft, w: fr - fl, h: fb - ft };
+  const behind = new Map();
   for (const [role, name, x, y, w, h, win, focus] of rows) {
     const c = middle({ x, y, w, h });
     if (!within(c, display)) continue;
+    if (win >= 0 && win !== front && !desk.windows[win]?.menu) {
+      if (cover && within(c, cover)) continue;
+      const n = (behind.get(win) || 0) + 1;
+      if (n > 60) continue;
+      behind.set(win, n);
+    }
     const same = items.find((i) => {
       const m = middle(i);
       return (
@@ -121,7 +132,7 @@ function describe(desk, image, bounds) {
     const x = Math.round(((p.x - bounds.x) * image.w) / bounds.width);
     const y = Math.round(((p.y - bounds.y) * image.h) / bounds.height);
     lines.push(
-      `${i.id} ${i.role} ${JSON.stringify(i.name)} ${x},${y}${i.focus ? " (has keyboard focus)" : ""}`,
+      `${i.id} ${i.role} ${JSON.stringify(String(i.name).length > 90 ? String(i.name).slice(0, 88) + "…" : i.name)} ${x},${y}${i.focus ? " (has keyboard focus)" : ""}`,
     );
   }
   return { items, text: lines.join("\n") };
@@ -621,8 +632,10 @@ class Pilot {
     trace("thread", { tier: info.serviceTier, model: this.modelId });
     return thread.id;
   }
+  // Listening starts as soon as Whisper answers. ChatGPT goes on connecting
+  // while the user speaks, and a request waits for it.
   async voiceReady() {
-    await Promise.all([this.ready, speech.start()]);
+    await speech.start();
     return ready("whisper", this.request ?? fetch);
   }
   audio(bytes) {

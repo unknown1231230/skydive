@@ -14,8 +14,8 @@ You need your own ChatGPT account. A paid plan gives you more use before you hit
 
 1. Download **Skydive-Setup-1.0.0.exe** from [Releases](../../releases/latest) and open it.
 2. Windows will probably say "Windows protected your PC", because the app isn't signed by a registered company. Click **More info**, then **Run anyway**.
-3. Skydive opens as a small bar. The first time, your browser also opens ChatGPT's own sign-in page. Sign in there. Skydive never sees your password.
-4. Press the blue microphone and say something.
+3. The first time, your browser opens ChatGPT's own sign-in page. Sign in there. Skydive never sees your password.
+4. Skydive waits as a small half bubble at the top middle of the screen. Click it and say something.
 
 ### Mac with Apple silicon
 
@@ -24,7 +24,7 @@ You need your own ChatGPT account. A paid plan gives you more use before you hit
 1. Download the **.dmg** from [Releases](../../releases/latest), open it and drag Skydive to Applications.
 2. Open Skydive. macOS will block it the first time, because it isn't signed by a registered developer. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. If it says Skydive is damaged instead, open Terminal, run `xattr -cr /Applications/Skydive.app` and open it again.
 3. Allow **Accessibility** (to click and type), **Screen Recording** (to see the screen) and **Microphone** when asked. It also asks to control **Finder** (for desktop icons) and **Spotify**. Then quit and reopen Skydive.
-4. Sign in to ChatGPT on the page that opens in your browser, then press the microphone.
+4. Sign in to ChatGPT on the page that opens in your browser, then click the half bubble at the top middle of the screen.
 
 ## What it can do
 
@@ -50,6 +50,8 @@ You need your own ChatGPT account. A paid plan gives you more use before you hit
 | "Count my deaths", "tell me when the download is done" | Keeps watching. Counts are estimates and can miss some |
 | "What does this error mean?" | Answers from what is on screen |
 | "Stop", or Escape twice | Stops right away and keeps listening |
+
+Click the bubble and Skydive opens and listens. Stop it with the microphone button or Escape, and it folds back into the bubble. The bubble slides out of view after a while and comes back when you point at the top middle of the screen. Click the Skydive icon in the bar for Settings, and press Ctrl+Space to type instead of talking.
 
 On Windows, Skydive has a pointer of its own. In Chrome and many other programs you can keep using your mouse and keyboard while it works in another window. Dragging things from place to place, and programs that only react to a real mouse or keyboard, like Settings, borrow yours for a moment.
 

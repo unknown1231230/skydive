@@ -58,6 +58,37 @@ function syncResponse() {
     !$("approval").hidden ||
     !$("answer").textContent ||
     (listeningMessage && voice && !$("identity").hidden);
+  sizeBar();
+}
+// Skydive folds into the bubble at the top of the screen when it rests, by
+// the rule in rest.js. Main swaps the two windows when the answer changes.
+let voiceStarting = false,
+  focused = false,
+  ended = false,
+  resting;
+function sizeBar() {
+  if (typeof shouldRest !== "function") return;
+  const rest = shouldRest({
+    voice,
+    busy,
+    starting: voiceStarting,
+    reading: !$("response").hidden || !$("approval").hidden,
+    settings: !$("settings").hidden,
+    typed: !!input.value.trim(),
+    focused,
+    ended,
+  });
+  if (rest !== resting) sky.send("rest", (resting = rest));
+}
+if (typeof addEventListener === "function") {
+  addEventListener("focus", () => {
+    focused = true;
+    sizeBar();
+  });
+  addEventListener("blur", () => {
+    focused = false;
+    sizeBar();
+  });
 }
 function refresh() {
   const text = !!input.value.trim();
@@ -154,6 +185,7 @@ function reset() {
   context = null;
   stream?.getTracks().forEach((t) => t.stop());
   stream = null;
+  if (voice) ended = true;
   voice = busy = false;
   $("approval").hidden = true;
   preview("");
@@ -225,6 +257,7 @@ async function startVoice(automatic) {
   const session = await sky.invoke("voice", automatic);
   if (v !== version || !session) return;
   voice = true;
+  ended = false;
   refresh();
   const mic = await openMic(session.mic);
   if (v !== version) {
@@ -234,7 +267,7 @@ async function startVoice(automatic) {
   stream = mic;
   if (session.mic) watchMic(mic, v);
   stream.getAudioTracks()[0].onended = () => {
-    if (stream === mic) sky.send("stop");
+    if (stream === mic) sky.send("stop", "mic ended");
   };
   context = new AudioContext({ sampleRate: session.rate || 24000 });
   await context.audioWorklet.addModule("audio.js");
@@ -259,7 +292,7 @@ $("command").onsubmit = async (e) => {
     input.value = "";
     refresh();
   } else if (prefs?.wayland) return;
-  else if (voice) sky.send("stop");
+  else if (voice) sky.send("stop", "mic button");
   else await beginVoice();
 };
 // A second press while voice is still connecting would open another
@@ -268,6 +301,8 @@ let starting;
 async function beginVoice(automatic = false) {
   if (starting === version) return;
   const requested = (starting = version);
+  voiceStarting = true;
+  sizeBar();
   try {
     if (!prefs?.onboarded) {
       await openSettings();
@@ -278,13 +313,18 @@ async function beginVoice(automatic = false) {
     // Stop can close the AudioContext while addModule is still loading.
     // A cancelled start must never shut down the next recording.
     if (requested !== version) return;
-    sky.send("stop");
+    sky.send(
+      "stop",
+      "start failed: " + (e?.name || "") + ": " + (e?.message || e),
+    );
     setTimeout(() => fail(e), 60);
   } finally {
     if (starting === requested) starting = undefined;
+    voiceStarting = starting !== undefined;
+    sizeBar();
   }
 }
-$("stop").onclick = () => sky.send("stop");
+$("stop").onclick = () => sky.send("stop", "stop button");
 document.onkeydown = (e) => {
   if (e.isComposing) return;
   if (e.key === "Escape") {
@@ -306,7 +346,7 @@ function capture() {
     }
     display = s;
     s.getVideoTracks()[0].onended = () => {
-      if (s === display) sky.send("stop");
+      if (s === display) sky.send("stop", "screen capture ended");
     };
     video.srcObject = s;
     await video.play();
@@ -431,6 +471,30 @@ sky.on("ui", async (name, data) => {
     case "focus":
       input.focus();
       break;
+    case "fold":
+      document.body?.classList.remove("opening");
+      document.body?.classList.add("folding");
+      break;
+    case "unfold":
+      document.body?.classList.remove("folding");
+      break;
+    case "open": {
+      // Coming out of the bubble.
+      ended = false;
+      const page = document.body;
+      page?.classList.remove("opening", "folding");
+      void page?.offsetWidth;
+      page?.classList.add("opening");
+      // The next change of state says again whether to fold.
+      resting = undefined;
+      break;
+    }
+    case "listen":
+      if (!voice) beginVoice();
+      // Opened from the bubble without focus: if voice did not start, fold
+      // back.
+      if (typeof setTimeout === "function") setTimeout(sizeBar, 500);
+      break;
     case "review":
       $("approval").hidden = !data;
       syncResponse();
@@ -438,6 +502,16 @@ sky.on("ui", async (name, data) => {
     case "status":
       status(data);
       break;
+    case "mood": {
+      // Idle, listening, thinking or working, as the tray shows it.
+      const img = document.querySelector("#command > img");
+      if (!img) break;
+      const file = data === "thinking" ? "listening" : data;
+      img.src = "../assets/states/" + file + ".png";
+      img.dataset.mood = data;
+      panel.dataset.mood = data;
+      break;
+    }
     case "whisperUnavailable":
       status(data, true);
       break;
@@ -474,3 +548,11 @@ sky.on("ui", async (name, data) => {
   }
 });
 input.focus();
+
+input.addEventListener?.("input", sizeBar);
+if (typeof MutationObserver === "function") {
+  const watch = new MutationObserver(sizeBar);
+  for (const id of ["settings", "response", "approval"])
+    watch.observe($(id), { attributes: true, attributeFilter: ["hidden"] });
+}
+sizeBar();

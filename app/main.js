@@ -17,6 +17,7 @@ const {
   Menu,
   Tray,
 } = require("electron");
+const { BubbleWindow } = require("./bubble-window");
 // The request must survive failed session detection. Exit before registering
 // provider handlers or loading saved auto-listen preferences on any fallback.
 const waylandOnly = process.env.OPENSKY_WAYLAND_LOCAL === "1";
@@ -308,7 +309,47 @@ let config = {},
   startedAtLogin = false;
 const ui = (name, data) =>
   bar && !bar.isDestroyed() && bar.webContents.send("ui", name, data);
-const status = (text) => ui("status", text);
+// The logo says what Skydive is doing: idle, listening, thinking or working.
+let said = "";
+let mood = "";
+let thinking;
+const states = path.join(__dirname, "../assets/states");
+function logo(name) {
+  const image = nativeImage.createFromPath(path.join(states, name + "-16.png"));
+  image.addRepresentation({
+    scaleFactor: 2,
+    buffer: fs.readFileSync(path.join(states, name + "-32.png")),
+  });
+  return image;
+}
+function feel() {
+  const now = !busy
+    ? voice
+      ? "listening"
+      : "idle"
+    : /^(?:Listening|Go on)/.test(said)
+      ? "listening"
+      : /^(?:Thinking|Connecting|Checking|Heard|Sign in)/.test(said) || !said
+        ? "thinking"
+        : "working";
+  if (now === mood) return;
+  mood = now;
+  ui("mood", now);
+  clearInterval(thinking);
+  if (!tray || tray.isDestroyed?.()) return;
+  if (now !== "thinking") return tray.setImage(logo(now));
+  let frame = 0;
+  const frames = Array.from({ length: 8 }, (_, i) => logo("thinking" + i));
+  tray.setImage(frames[0]);
+  thinking = setInterval(() => {
+    if (tray && !tray.isDestroyed?.()) tray.setImage(frames[++frame % 8]);
+  }, 130);
+}
+const status = (text) => {
+  said = String(text || "");
+  ui("status", text);
+  setTimeout(feel);
+};
 const primary = () => screen.getPrimaryDisplay();
 // On GNOME the person picks which display to share.
 const shared = () => {
@@ -570,6 +611,7 @@ function position(height) {
 }
 async function show() {
   if (!bar || bar.isDestroyed()) return;
+  undock();
   if (visibility) visibility.parked = false;
   if (!bar.isFocused()) {
     if (waylandOnly) {
@@ -582,6 +624,7 @@ async function show() {
   }
   bar.show();
   bar.focus();
+  ui("open");
   ui("focus");
   if (waylandOnly && previous?.error) status(tr(previous.error.message));
 }
@@ -714,8 +757,8 @@ function cancel() {
   ui("cancel");
   if (!numbers.active) clearOverlay();
 }
-function stop(message = "") {
-  traces.trace("stop", { message, busy, voice });
+function stop(message = "", from = "") {
+  traces.trace("stop", { message, busy, voice, from });
   numbers.clear();
   shortcuts.reset();
   clearTimeout(idleTimer);
@@ -1407,13 +1450,92 @@ ipcMain.on("resize", (event, height, settings) => {
   showingSettings = settings;
   position(height);
 });
-ipcMain.on("stop", () => stop());
+// Resting Skydive is a half bubble at the top middle of the screen. The bar
+// says when to rest (rest.js); main swaps the two windows.
+let bubble,
+  resting,
+  docked = false,
+  lastRest,
+  restTimer,
+  foldTimer;
+// Long enough for the bar to shrink into the bubble (style.css).
+const foldTime = 220;
+// A short wait lets a message that follows a stop keep the bar open.
+function dock(now = false, force = false) {
+  clearTimeout(restTimer);
+  if (!now) {
+    restTimer = setTimeout(() => dock(true), 300);
+    return;
+  }
+  if (docked || !bubble || bubble.isDestroyed() || !bar || bar.isDestroyed())
+    return;
+  if (!force && (voice || busy || reviewing() || showingSettings)) return;
+  docked = true;
+  traces.trace("dock", { force });
+  if (visibility) visibility.parked = false;
+  const fold = bar.isVisible();
+  if (fold) ui("fold");
+  clearTimeout(foldTimer);
+  foldTimer = setTimeout(
+    () => {
+      if (!docked || bar.isDestroyed()) return;
+      bar.hide();
+      resting.show();
+    },
+    fold ? foldTime : 0,
+  );
+}
+function undock() {
+  clearTimeout(restTimer);
+  if (!docked) return false;
+  docked = false;
+  clearTimeout(foldTimer);
+  resting?.hide(true);
+  return true;
+}
+function hideBar() {
+  if (bubble && !bubble.isDestroyed()) dock(true, true);
+  else if (bar && !bar.isDestroyed()) bar.hide();
+}
+ipcMain.on("rest", (event, rest) => {
+  if (!bar || bar.isDestroyed() || event.sender !== bar.webContents) return;
+  lastRest = rest === true;
+  if (!bubble) return;
+  if (lastRest) return dock();
+  clearTimeout(restTimer);
+  if (undock()) {
+    bar.showInactive();
+    ui("open");
+  }
+});
+// A click on the bubble opens the bar and starts voice, and leaves the focus
+// with the app the user was in. Main sees the press itself on Windows; the
+// page reports it too, and whichever comes first opens.
+ipcMain.on("open", (event) => {
+  if (!bubble || bubble.isDestroyed() || event.sender !== bubble.webContents)
+    return;
+  openFromBubble("page");
+});
+function openFromBubble(from) {
+  if (!docked || !bar || bar.isDestroyed()) return;
+  traces.trace("open", { from });
+  undock();
+  previous = driver.active?.();
+  if (visibility) visibility.parked = false;
+  bar.showInactive();
+  ui("open");
+  ui("listen");
+}
+
+ipcMain.on("stop", (_, from) =>
+  stop("", typeof from === "string" ? from.slice(0, 120) : "bar"),
+);
 ipcMain.on("quit", (event) => {
   if (event.sender === bar?.webContents) app.quit();
 });
 ipcMain.on("hide", () => {
-  stop();
-  if (!bar.isDestroyed()) bar.hide();
+  stop("", "escape");
+  hideBar();
 });
 ipcMain.on("mic", (_, name, silent) => {
   traces.trace("mic", { name, silent });
@@ -1870,6 +1992,32 @@ else
       ...compact,
       ...(mac ? { type: "panel" } : type),
     });
+    // On Windows "floating" tucks a window behind the taskbar, and one shown
+    // without focus then sits under other apps. Both open that way now.
+    if (process.platform === "win32") bar.setAlwaysOnTop(true, "screen-saver");
+    // The bar is never left folded when it shows again.
+    bar.on("show", () => ui("unfold"));
+    if (!linux && !waylandOnly) {
+      bubble = windowFor("bubble", {
+        focusable: false,
+        width: 104,
+        height: 54,
+      });
+      resting = new BubbleWindow(bubble, {
+        screen,
+        area: () => primary().workArea,
+        button:
+          process.platform === "win32"
+            ? () => require("./own-mouse").connect().key(1)
+            : undefined,
+        onPress: openFromBubble,
+      });
+      resting.place();
+      if (process.platform === "win32")
+        bubble.setAlwaysOnTop(true, "screen-saver");
+      // Never in a screenshot the model looks at.
+      if (process.platform === "win32") bubble.setContentProtection(true);
+    }
     visibility = new Visibility(bar);
     if (waylandOnly)
       bar.on("blur", () => {
@@ -1883,7 +2031,7 @@ else
     const toggle = () => {
       if (bar.isFocused()) {
         stop();
-        bar.hide();
+        hideBar();
       } else show();
     };
     // XWayland only sees keys while one of its own windows has focus, so a
@@ -1905,16 +2053,13 @@ else
       driver.gnome || waylandOnly
         ? tr("Tray only")
         : bindShortcut(goodShortcut(config.shortcut));
-    tray = new Tray(
-      nativeImage
-        .createFromPath(path.join(__dirname, "../assets/skydive-tray.png"))
-        .resize({ width: 18, height: 18 }),
-    );
+    tray = new Tray(logo("idle"));
+    mood = "idle";
     tray.setToolTip("Skydive");
     trayMenu = () =>
       tray.setContextMenu(
         Menu.buildFromTemplate([
-          { label: tr("Show Opensky"), click: show },
+          { label: tr("Show Opensky"), icon: logo("open"), click: show },
           { label: tr("Stop"), click: () => stop() },
           { label: "Remove pictures and drawings", click: () => board.close() },
           {
@@ -1957,7 +2102,7 @@ else
     app.on("second-instance", (_, argv, _cwd, data) => {
       if (argv.includes("--stop")) {
         stop();
-        if (!bar.isDestroyed()) bar.hide();
+        hideBar();
       } else if (
         !argv.includes(LOGIN_FLAG) &&
         Boolean(data?.waylandOnly) === waylandOnly
@@ -1969,6 +2114,7 @@ else
       if (busy || reviewing() || numbers.active || numberedEpoch === epoch)
         stop(tr("Display changed. Ask again."));
       position();
+      resting?.place();
     }
     screen.on("display-metrics-changed", displayChanged);
     screen.on("display-removed", displayChanged);
@@ -1976,7 +2122,8 @@ else
     // A login launch waits in the tray; the shortcut and tray menu still work.
     bar.once("ready-to-show", () => {
       barReady = true;
-      if (!startedAtLogin) visibility.showOnReady(show, voice);
+      if (bubble && lastRest !== false) dock(true);
+      else if (!startedAtLogin) visibility.showOnReady(show, voice);
     });
     bar.on("closed", () => {
       cleanup();

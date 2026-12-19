@@ -19,10 +19,17 @@ const png =
     "hex",
   ).toString("base64");
 
-function setup({ steer, desk = {}, hands = {}, memory, accounts } = {}) {
+function setup({
+  steer,
+  desk = {},
+  hands = {},
+  memory,
+  accounts,
+  connected = Promise.resolve(),
+} = {}) {
   const log = { sent: [], replies: [], done: [], steps: [], turns: 0, made: 0 };
   class Transport {
-    account = async () => true;
+    account = async () => (await connected, true);
     n = ++log.made;
     async request(method, params) {
       log.sent.push([method, params, this.n]);
@@ -98,6 +105,31 @@ function setup({ steer, desk = {}, hands = {}, memory, accounts } = {}) {
   return { pilot, log, call, say };
 }
 const steers = (log) => log.sent.filter(([m]) => m === "turn/steer");
+
+test("the microphone opens before ChatGPT has connected", async () => {
+  let connect;
+  const { pilot } = setup({ connected: new Promise((r) => (connect = r)) });
+  const server = require("../app/speech-server");
+  const start = server.start;
+  server.start = async () => {};
+  pilot.request = async () => ({
+    ok: true,
+    json: async () => ({ status: "ok" }),
+  });
+  try {
+    const opened = await Promise.race([
+      pilot.voiceReady().then(() => "open"),
+      wait(300).then(() => "waiting for ChatGPT"),
+    ]);
+    assert.equal(opened, "open");
+    assert.ok(!pilot.threadId);
+  } finally {
+    server.start = start;
+    connect();
+  }
+  await pilot.ready;
+  assert.equal(pilot.threadId, "t");
+});
 
 test("what is said during a task goes into that task", async () => {
   const { pilot, log, call, say } = setup();
@@ -879,6 +911,55 @@ test("watching goes on with the next account", async () => {
   assert.equal(ended, undefined);
   assert.deepEqual(sent, ["a", "b", "c"]);
   w.stop();
+});
+
+test("hurry up and said-twice words still make instant commands", () => {
+  const { quick } = require("../app/quick");
+  assert.equal(quick("Open Spotify, hurry up").text, "spotify");
+  assert.equal(quick("hurry up and open chrome").text, "chrome");
+  assert.deepEqual(quick("Play, play"), quick("play"));
+  assert.equal(quick("play let it go").text, "let it go");
+  assert.equal(quick("Play Bye Bye Bye").text, "bye bye bye");
+});
+test("controls hidden behind the front window are left out", () => {
+  const { describe } = require("../app/pilot");
+  const items = [["button", "Front", 100, 100, 20, 20, 0]];
+  for (let i = 0; i < 200; i++)
+    items.push([
+      "button",
+      "Hidden " + i,
+      100 + (i % 50),
+      100 + (i % 40),
+      10,
+      10,
+      1,
+    ]);
+  for (let i = 0; i < 100; i++)
+    items.push([
+      "button",
+      "Seen " + i,
+      700 + (i % 50),
+      100 + (i % 40),
+      10,
+      10,
+      1,
+    ]);
+  const desk = {
+    windows: [
+      { app: "chrome", title: "a", front: true, box: [0, 0, 600, 400] },
+      { app: "Discord", title: "b", box: [0, 0, 1000, 400] },
+    ],
+    items,
+  };
+  const v = describe(
+    desk,
+    { w: 1000, h: 400 },
+    { x: 0, y: 0, width: 1000, height: 400 },
+  );
+  const names = v.items.map((i) => i.name);
+  assert.ok(names.includes("Front"));
+  assert.ok(!names.some((n) => n.startsWith("Hidden")));
+  assert.equal(names.filter((n) => n.startsWith("Seen")).length, 60);
 });
 
 // ---- hearing ----

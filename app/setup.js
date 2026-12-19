@@ -782,6 +782,12 @@ async function openSettings(saved, reconnect = false) {
 $("back").onclick = closeSettings;
 $("quit").onclick = () => sky.send("quit");
 $("gear").onclick = () => openSettings();
+// The Skydive icon in the bar opens settings, and closes them again.
+document.querySelector("#command > img").onclick = () => {
+  if (prefs?.wayland) return;
+  if ($("settings").hidden) openSettings();
+  else $("back").click();
+};
 async function save(listen) {
   if (page === "Guide" || checking || $("save").disabled) return;
   const id = selected();

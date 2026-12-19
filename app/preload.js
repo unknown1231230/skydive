@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld("sky", {
         "board",
         "command",
         "warm",
+        "rest",
+        "open",
       ].includes(name)
     )
       ipc.send(name, ...args);
