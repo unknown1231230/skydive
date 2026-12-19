@@ -33,6 +33,7 @@
     "npmRebuild": false,
     "publish": null,
     "mac": {
+      "icon": "assets/skydive-mac.png",
       "target": [
         "zip",
         "dmg"
